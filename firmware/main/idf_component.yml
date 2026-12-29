@@ -1,0 +1,3 @@
+version: "0.1.0"
+dependencies:
+  skuodi/libssh2_esp: "==1.1.0"

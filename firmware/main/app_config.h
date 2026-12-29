@@ -1,0 +1,109 @@
+#pragma once
+
+#include <stdint.h>
+#include "secrets.h"
+
+/* ---------------- NAS ----------------
+ * The defaults below are placeholders. Define the real values in main/secrets.h
+ * to override them; secrets.h is ignored by git.
+ */
+#ifndef NAS_IP_ADDR
+#define NAS_IP_ADDR              "192.168.1.100"
+#endif
+#ifndef NAS_SSH_PORT
+#define NAS_SSH_PORT             22
+#endif
+#ifndef NAS_SSH_USER
+#define NAS_SSH_USER             "espctl"
+#endif
+#ifndef NAS_MAC_BYTES
+#define NAS_MAC_BYTES            { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }
+#endif
+#ifndef NAS_SUBNET_BROADCAST
+#define NAS_SUBNET_BROADCAST     "192.168.1.255"
+#endif
+
+/* ---------------- device / web ---------------- */
+#define DEVICE_HOSTNAME          "fnos-nas-ctl"
+#define FW_VERSION               "0.2.0"
+#define WEB_SERVER_PORT          80
+#define WEB_SCHEDULE_BODY_MAX    4096
+#define NAS_MAX_RULES            16
+
+/* ---------------- time ---------------- */
+#define TIMEZONE_POSIX           "CST-8"
+#define NTP_SERVER_1             "ntp.aliyun.com"
+#define NTP_SERVER_2             "ntp.tencent.com"
+#define NTP_SERVER_3             "pool.ntp.org"
+
+/* ---------------- schedule ----------------
+ * days bitmask: bit0 = Sunday, bit1 = Monday, ... bit6 = Saturday.
+ * Current schedule: every day power ON at 08:30, power OFF at 23:00.
+ */
+typedef enum {
+    NAS_ACTION_OFF = 0,
+    NAS_ACTION_ON = 1,
+} nas_action_t;
+
+typedef struct {
+    uint8_t days;
+    uint8_t hour;
+    uint8_t minute;
+    nas_action_t action;
+} nas_schedule_rule_t;
+
+#define NAS_SCHEDULE_RULES { \
+    { 0x7F, 8, 30, NAS_ACTION_ON }, \
+    { 0x7F, 23, 0, NAS_ACTION_OFF }, \
+}
+
+/* Once Wi-Fi + time are ready, reconcile the NAS with the current schedule. */
+#define NAS_RECONCILE_ON_BOOT    1
+
+/* ---------------- pinned NAS host keys ----------------
+ * SHA-256 of each raw OpenSSH host key blob. Any one of these matching the
+ * negotiated host key is accepted. Override them in main/secrets.h; the
+ * zero defaults are intentionally invalid so SSH verification fails closed.
+ * Generate the real arrays with setup/hostkeys-to-c.py.
+ */
+#ifndef NAS_HOSTKEY_SHA256_ED25519
+#define NAS_HOSTKEY_SHA256_ED25519 { \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+#endif
+
+#ifndef NAS_HOSTKEY_SHA256_ECDSA
+#define NAS_HOSTKEY_SHA256_ECDSA { \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+#endif
+
+#ifndef NAS_HOSTKEY_SHA256_RSA
+#define NAS_HOSTKEY_SHA256_RSA { \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+#endif
+
+/* ---------------- timing ---------------- */
+#define NAS_IDLE_PROBE_INTERVAL_MS   60000
+#define NAS_ACTION_PROBE_INTERVAL_MS 3000
+#define NAS_OFFLINE_CONFIRM_COUNT    2
+#define NAS_ACTION_ON_TIMEOUT_MS     (10 * 60 * 1000)
+#define NAS_ACTION_OFF_TIMEOUT_MS    (5 * 60 * 1000)
+#define NAS_WOL_RETRY_INTERVAL_MS    60000
+#define NAS_SSH_RETRY_INTERVAL_MS    60000
+#define NAS_STATUS_LOG_INTERVAL_MS   (5 * 60 * 1000)
+#define NAS_PROBE_TIMEOUT_MS         1000
+#define NAS_SSH_CONNECT_TIMEOUT_MS   5000
+#define NAS_SSH_IO_TIMEOUT_MS        20000
+#define WIFI_RETRY_INTERVAL_MS       5000
+
+/* ---------------- status LED (ESP32-C3 SuperMini) ---------------- */
+#define STATUS_LED_GPIO              8
+#define STATUS_LED_ACTIVE_LEVEL      0   /* most SuperMini boards: active low */

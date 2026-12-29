@@ -1,0 +1,25 @@
+# Credentials and private keys
+keys/
+firmware/main/secrets.h
+firmware/main/esp32_nas_rsa
+firmware/main/esp32_nas_rsa.pub
+
+# ESP-IDF build output and generated files
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+
+# Local logs, scratch files, environment-specific installer scripts
+setup/*.log
+setup/*.ref
+setup/wifi-export/
+setup/install-*.sh
+setup/finish-idf*.sh
+*.tmp
+
+# Local personal notes, host data and UI previews
+nas-info.md
+nas-hostkeys.txt
+.preview/

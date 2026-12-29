@@ -1,0 +1,279 @@
+# ESP32-C3 NAS 电源控制器
+
+用一块 ESP32-C3 SuperMini 控制局域网里的 NAS 开关机：
+
+- **开机**：发送 Wake-on-LAN 魔术包
+- **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令
+- **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
+- **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
+- **HTTP API**：供脚本或其他系统调用
+
+![网页管理界面](docs/screenshot.png)
+
+> 本 README 由 AI 生成，请结合项目实际情况核对。
+
+> 这是一个局域网自用工具，不是面向公网的服务。部署前请阅读文末的安全说明。
+
+## 硬件需求
+
+- ESP32-C3 SuperMini（或兼容的 ESP32-C3 开发板）
+- USB 数据线，用于首次烧录和查看串口日志
+- 5V 常供电的 USB 电源（建议接充电头或路由器 USB 口，不要插在 NAS 自己的 USB 口上）
+- 2.4 GHz Wi-Fi（ESP32-C3 不支持 5 GHz）
+- NAS 已开启 SSH 和 Wake-on-LAN，并有一个可创建受限账号的管理员权限
+- 可选：板上 GPIO8 状态 LED（多数 SuperMini 为低电平点亮，可在 `app_config.h` 里调整）
+
+## 仓库结构
+
+```text
+.
+├── README.md
+├── AGENTS.md
+├── nas-setup-espctl.sh          # 在 NAS 上创建受限关机账号的脚本
+├── docs/
+│   └── screenshot.png           # 网页界面截图
+├── firmware/
+│   ├── CMakeLists.txt
+│   ├── partitions.csv           # NVS + 双 OTA 分区表
+│   ├── sdkconfig.defaults
+│   └── main/
+│       ├── app_config.h         # 通用默认配置（可被 secrets.h 覆盖）
+│       ├── secrets.example.h    # 本地配置模板，复制成 secrets.h 后填写
+│       ├── main.c / nas_ctl.c / web_server.c / ...
+│       └── web_page.html        # 内嵌的网页界面
+└── setup/
+    ├── build-firmware.sh
+    ├── flash-firmware.sh
+    ├── hostkeys-to-c.py         # 由 ssh-keyscan 输出生成主机密钥数组
+    ├── serial-log.py
+    └── usb-jtag-boot.py
+```
+
+## 首次配置
+
+### 1. 环境准备
+
+需要：
+
+- [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/latest/esp32c3/get-started/) **v5.5.x**（本项目在 v5.5.7 下验证）
+- Git、OpenSSH 客户端、OpenSSL
+- Python 3（ESP-IDF 自带环境；`setup/` 里的串口脚本额外需要 `pyserial`）
+
+配置 ESP-IDF 环境（路径按你的安装位置调整）：
+
+```bash
+# Linux / macOS / WSL
+. "$HOME/esp/esp-idf/export.sh"
+```
+
+第一次构建时，ESP-IDF 组件管理器会自动下载 `skuodi/libssh2_esp`，需要网络连接。
+
+### 2. 准备 ESP32 → NAS 的 SSH 密钥
+
+固件会把一对 SSH 密钥嵌入固件中，用来登录 NAS。在仓库根目录执行：
+
+```bash
+cd firmware/main
+ssh-keygen -t rsa -b 2048 -m PEM -N "" -C "esp32-c3-nas-ctl" -f esp32_nas_rsa
+cd ../..
+```
+
+生成两个文件：
+
+- `firmware/main/esp32_nas_rsa`（私钥）
+- `firmware/main/esp32_nas_rsa.pub`（公钥）
+
+这两个文件已被 `.gitignore` 忽略。**私钥不能提交、不能发布**；固件会把它嵌入 Flash，所以拿到固件或设备的人也能使用它，请妥善保管烧录产物。
+
+### 3. 创建本地配置 `secrets.h`
+
+```bash
+cp firmware/main/secrets.example.h firmware/main/secrets.h
+```
+
+编辑 `firmware/main/secrets.h`，把占位值换成你自己的配置：
+
+```c
+/* Wi-Fi */
+#define WIFI_SSID "你的2.4GWiFi名称"
+#define WIFI_PASSWORD "你的WiFi密码"
+
+/* Web / API 访问令牌：建议用随机长字符串 */
+#define WEB_TOKEN "用 openssl rand -hex 24 生成的随机值"
+
+/* NAS 连接信息 */
+#define NAS_IP_ADDR "192.168.1.100"       /* NAS 的局域网 IP */
+#define NAS_SSH_PORT 22                    /* NAS 的 SSH 端口 */
+#define NAS_SSH_USER "espctl"              /* NAS 上的受限账号 */
+#define NAS_MAC_BYTES { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF } /* NAS 网卡 MAC */
+#define NAS_SUBNET_BROADCAST "192.168.1.255" /* 所在网段的广播地址 */
+```
+
+- 生成访问令牌：`openssl rand -hex 24`
+- MAC 转换示例：`AA:BB:CC:DD:EE:FF` → `{ 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }`
+- 不知道 MAC 时，在 NAS 上运行 `ip link` 查看有线网卡地址
+- `NAS_IP_ADDR` 等值在 `secrets.h` 中定义后会覆盖 `app_config.h` 的占位默认值
+
+#### 配置 NAS 主机密钥指纹
+
+固件会校验 NAS 的 SSH 主机密钥，防止连到冒充的 NAS。在仓库根目录执行：
+
+```bash
+ssh-keyscan -p <NAS_SSH_PORT> <NAS_IP_ADDR> > /tmp/nas-hostkeys.txt
+python3 setup/hostkeys-to-c.py /tmp/nas-hostkeys.txt >> firmware/main/secrets.h
+```
+
+`hostkeys-to-c.py` 会输出 `NAS_HOSTKEY_SHA256_ED25519`、`NAS_HOSTKEY_SHA256_ECDSA`、`NAS_HOSTKEY_SHA256_RSA` 中的可用项，直接追加到 `secrets.h` 即可。NAS 只提供部分密钥类型时，其余类型保持默认的无效值，不影响已填写的类型。
+
+如果重复生成过主机密钥数组，先删除 `secrets.h` 中旧的 `NAS_HOSTKEY_*` 定义再追加，避免重复宏。`/tmp/nas-hostkeys.txt` 只用于本地生成，不要提交到仓库。
+
+### 4. 在 NAS 上创建受限关机账号
+
+把脚本和刚才生成的公钥传到 NAS：
+
+```bash
+scp -P <NAS_SSH_PORT> nas-setup-espctl.sh firmware/main/esp32_nas_rsa.pub <管理者账号>@<NAS_IP_ADDR>:/tmp/
+ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
+  'sudo bash /tmp/nas-setup-espctl.sh /tmp/esp32_nas_rsa.pub --test'
+```
+
+脚本会：
+
+- 创建本地用户 `espctl`（或通过 `NAS_USER=...` 指定）并锁定密码登录
+- 把公钥写入 `/home/<用户>/.ssh/authorized_keys`，加上 `restrict` 和强制命令限制
+- 写入 sudoers，只允许 `poweroff`（测试模式下换成 `/bin/echo ssh-ok`）
+
+先用 `--test` 验证公钥登录：
+
+```bash
+ssh -T -p <NAS_SSH_PORT> -i firmware/main/esp32_nas_rsa \
+  -o IdentitiesOnly=yes -o BatchMode=yes espctl@<NAS_IP_ADDR>
+```
+
+输出 `ssh-ok` 就说明成功了。然后重新执行 **不带 `--test`** 的脚本命令，切换为真正的关机权限：
+
+```bash
+ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
+  'sudo bash /tmp/nas-setup-espctl.sh /tmp/esp32_nas_rsa.pub'
+```
+
+> 切到正式模式后，用这个密钥登录会直接触发 NAS 关机，不要再把上面的 `ssh -T ...` 命令当作无影响的测试来执行。
+
+如果 NAS 的关机命令路径不是 `poweroff`，或系统没有 `sudo`/`ssh-keyscan` 的特殊行为，请按实际情况调整脚本和配置。
+
+### 5. 编译与烧录
+
+```bash
+cd firmware
+idf.py set-target esp32c3
+idf.py build
+idf.py -p /dev/ttyACM0 flash monitor
+```
+
+- `/dev/ttyACM0` 替换为你的串口设备；Windows 下通常是 `COMx`
+- 串口日志走 ESP32-C3 的 USB Serial/JTAG，波特率设置不生效
+- 首次烧录会写入双 OTA 分区表。若板子之前运行的是旧版单分区布局，先执行一次 `idf.py -p <PORT> erase-flash` 再烧录（会清空 NVS 和旧规则）
+- 也可以使用辅助脚本：`setup/build-firmware.sh`、`setup/flash-firmware.sh`，脚本默认使用 `$IDF_PATH` 或 `$HOME/esp/esp-idf`
+
+如果烧录后串口只输出 `waiting for download`，短按板子上的 **RESET/EN** 键或重新插拔 USB。
+
+### 6. 首次启动与访问
+
+1. 设备连接到配置的 2.4 GHz Wi-Fi，DHCP 主机名为 `fnos-nas-ctl`
+2. 在路由器设备列表里找到 ESP32 的 IP，或从串口日志中查找 `网页服务已就绪：http://.../`
+3. 浏览器打开 `http://<ESP32_IP>/`
+4. 首次打开会要求输入 **访问令牌**，即 `secrets.h` 里的 `WEB_TOKEN`（仅保存在当前浏览器 `localStorage`）
+5. 建议在路由器里给 ESP32 设置 DHCP 固定 IP，方便长期访问
+
+页面可以查看 NAS 状态、手动开关机、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
+
+## 后续升级（OTA）
+
+首次 USB 烧录之后，后续更新不需要再插线：
+
+1. 重新执行 `idf.py build`（或 `setup/build-firmware.sh`）
+2. 打开网页的“固件升级”，上传 `firmware/build/fnos_nas_ctl.bin`
+3. 升级完成后设备自动重启，刷新页面即可
+
+OTA 使用非活动分区写入，升级不会丢失 NVS 中的定时规则。新固件启动后需要正常连接 Wi-Fi 并对时成功才会被标记为有效，否则重启时会回滚到旧固件。
+
+## HTTP API
+
+所有 `/api/*` 请求都需要请求头：
+
+```text
+X-Auth-Token: <WEB_TOKEN>
+```
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、最近事件 |
+| GET | `/api/schedule` | 读取定时规则 |
+| POST | `/api/schedule` | 保存新规则（从下一个规则触发时刻生效） |
+| POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
+| POST | `/api/ota` | OTA 上传，body 为固件 `.bin` 原始二进制 |
+| POST | `/api/reboot` | 重启 ESP32 |
+
+规则 JSON 中 `days` 是位图：bit0=周日、bit1=周一……bit6=周六，`127` 表示每天。
+
+```json
+{
+  "rules": [
+    {"days": 127, "hour": 8, "minute": 30, "action": "on"},
+    {"days": 100, "hour": 23, "minute": 0, "action": "off"}
+  ]
+}
+```
+
+示例：
+
+```bash
+curl -H 'X-Auth-Token: <WEB_TOKEN>' http://<ESP32_IP>/api/status
+
+curl -X POST http://<ESP32_IP>/api/power \
+  -H 'Content-Type: application/json' \
+  -H 'X-Auth-Token: <WEB_TOKEN>' \
+  -d '{"action":"on"}'
+```
+
+## 行为说明
+
+- 状态检测：TCP 连接 NAS 的 SSH 端口，连续 2 次失败后判定离线
+- 开机：向 `NAS_SUBNET_BROADCAST:9` 和 `255.255.255.255:9` 发送 WOL 魔术包，每 60 秒重试；10 分钟未上线则放弃
+- 关机：SSH 公钥认证后执行 NAS 上的受限命令；5 分钟未离线则重试，不会强制断电
+- 手动操作立即执行但不修改时间表；下一次规则触发后会重新按时间表校准
+- 保存时间表后，新规则从下一个规则时刻开始执行，不会立即改变 NAS 状态
+- 上电联网并对时成功后，会按当前规则校准一次 NAS 状态
+- NTP 默认 `ntp.aliyun.com`、`ntp.tencent.com`、`pool.ntp.org`，时区 `CST-8`，可在 `app_config.h` 修改
+- 状态 LED：闪烁 = 未联网/未对时/动作执行中；常亮 = NAS 在线；熄灭 = NAS 离线
+- 默认时间表、时区、LED 引脚等通用配置在 [firmware/main/app_config.h](firmware/main/app_config.h)
+
+## 安全说明
+
+- **不要提交** `firmware/main/secrets.h`、`firmware/main/esp32_nas_rsa*`、`hostkeys.txt` 或任何包含真实 IP/MAC/令牌的文件；仓库 `.gitignore` 已覆盖它们
+- 仓库通过 `.gitignore` 排除了本地配置、私钥、主机密钥、个人笔记和构建产物；发布或分享时请使用 `git push`，不要直接打包上传整个本地目录
+- `secrets.h` 中的 Wi-Fi 密码、Web 访问令牌会编译进固件；固件内嵌的 SSH 私钥也是明文存储。请妥善保管固件和串口日志
+- Web/API 是局域网内的明文 HTTP，没有 HTTPS；不要直接做端口映射暴露到公网。需要外网访问时请走 VPN
+- `WEB_TOKEN` 是唯一访问控制，请使用足够长的随机值；泄露后更换并重新编译/OTA
+- 建议给 ESP32 在路由器中固定 IP，并通过防火墙限制只有你能访问它
+- 若不小心把凭据提交到 Git，立即更换 Wi-Fi 密码、Web Token 和 SSH 密钥，并清理 Git 历史
+- 在 NAS 上只开放受限账号和关机命令，不要把管理员账号或 shell 权限交给 ESP32
+
+## 常见问题
+
+- **开机后网页打不开**：确认设备已连接 2.4 GHz Wi-Fi；用串口日志或路由器客户端列表查看设备 IP
+- **SSH 主机密钥校验失败**：重新执行 `ssh-keyscan` 和 `setup/hostkeys-to-c.py`，更新 `secrets.h` 中对应的 `NAS_HOSTKEY_SHA256_*`
+- **公钥认证失败**：确认 `firmware/main/esp32_nas_rsa.pub` 已写入 NAS 的 `authorized_keys`，且 `secrets.h` 的 `NAS_SSH_USER` 与 NAS 用户一致
+- **WOL 不生效**：确认 NAS MAC 正确、已开启 Wake-on-LAN，并检查路由器是否阻止广播；可优先使用 NAS 所在网段的广播地址
+- **串口没有输出**：确认使用的是支持数据的 USB 线，并检查设备是否进入了下载模式；短按 RESET/EN 后重试
+- **OTA 失败**：确认上传的是 `fnos_nas_ctl.bin` 而不是整个压缩包或目录；升级期间保持供电
+
+## 相关文件
+
+- [firmware/main/app_config.h](firmware/main/app_config.h)：通用默认配置
+- [firmware/main/secrets.example.h](firmware/main/secrets.example.h)：本地配置模板
+- [firmware/main/web_page.html](firmware/main/web_page.html)：网页界面
+- [firmware/main/web_server.c](firmware/main/web_server.c)：HTTP API 与 OTA
+- [firmware/main/nas_ctl.c](firmware/main/nas_ctl.c)：调度、WOL、SSH 和状态机
+- [setup/hostkeys-to-c.py](setup/hostkeys-to-c.py)：主机密钥数组生成工具
+- [nas-setup-espctl.sh](nas-setup-espctl.sh)：NAS 侧受限账号安装脚本

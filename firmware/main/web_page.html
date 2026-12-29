@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>NAS 电源</title>
+<style>
+  :root {
+    --card: #ffffff;
+    --ink: #111214;
+    --muted: #8a8b91;
+    --line: #ececef;
+    --line-strong: #d9d9de;
+    --soft: #f6f6f7;
+    --soft-strong: #f0f0f2;
+    --cyan: #18a8d1;
+    --cyan-soft: rgba(24, 168, 209, .13);
+    --green: #1fae5a;
+    --green-soft: rgba(31, 174, 90, .13);
+    --orange: #e8960c;
+    --orange-soft: rgba(232, 150, 12, .14);
+    --purple: #7c5cf0;
+    --purple-soft: rgba(124, 92, 240, .12);
+    --red: #e5484d;
+    --red-soft: rgba(229, 72, 77, .10);
+    --yellow: #f7d774;
+    --radius: 22px;
+    --shadow: 0 1px 2px rgba(16, 17, 19, .03), 0 14px 30px -26px rgba(16, 17, 19, .18);
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--ink);
+    background: #fff;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  h1, h2, h3, p, dl, dd { margin: 0; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .hidden { display: none !important; }
+
+  .topbar, main { width: 100%; max-width: 1164px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 24px; padding-bottom: 18px; }
+  main { padding-bottom: 34px; }
+  .bento {
+    display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px;
+    padding: 16px; border: 1px solid #ebebee; border-radius: 30px;
+    background-color: #f3f3f5;
+    background-image: radial-gradient(rgba(16, 17, 19, .08) 1px, transparent 1.2px);
+    background-size: 14px 14px;
+  }
+  .card { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
+  .card-title h2 { font-size: .93rem; font-weight: 750; letter-spacing: -.01em; }
+
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-mark { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: #fff; }
+  .brand-mark .icon { width: 20px; height: 20px; }
+  h1 { font-size: 1.12rem; font-weight: 750; letter-spacing: -.02em; line-height: 1.2; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .conn { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: .76rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .dot.bad { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 16px; border: 1px solid transparent; border-radius: 999px; background: var(--soft); color: var(--ink); font-size: .82rem; font-weight: 650; line-height: 1.2; white-space: nowrap; user-select: none; transition: background-color .15s, border-color .15s, color .15s; }
+  .btn:hover { background: var(--soft-strong); }
+  .btn:active { transform: translateY(1px); }
+  .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .btn-primary { background: var(--ink); color: #fff; }
+  .btn-primary:hover { background: #000; }
+  .btn-light { background: #fff; border-color: rgba(16, 17, 19, .12); }
+  .btn-light:hover { background: #fafafa; }
+  .btn-danger { background: var(--red); color: #fff; }
+  .btn-danger:hover { background: #d33a3f; }
+  .btn-danger-soft { background: var(--red-soft); color: var(--red); }
+  .btn-danger-soft:hover { background: rgba(229, 72, 77, .16); }
+  .btn-ghost { background: transparent; color: var(--muted); }
+  .btn-ghost:hover { background: rgba(16, 17, 19, .06); color: var(--ink); }
+  .btn-on { background: #fff; color: var(--ink); }
+  .btn-on:hover { background: #e9e9ec; }
+  .btn-off { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .08); color: #ffb3b3; }
+  .btn-off:hover { background: rgba(255, 255, 255, .14); }
+  .btn-dark-ghost { background: transparent; color: rgba(255, 255, 255, .65); }
+  .btn-dark-ghost:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+
+  main.locked { display: block; padding-top: clamp(24px, 8vh, 70px); }
+  main.locked > :not(#authCard) { display: none; }
+  main.locked #authCard { max-width: 420px; margin: 0 auto; padding: 24px; }
+  .auth h2 { font-size: 1.05rem; font-weight: 750; letter-spacing: -.01em; }
+  .auth-form { display: flex; gap: 8px; margin-top: 14px; }
+  .auth-form .input { flex: 1; min-width: 0; }
+
+  .input { width: 100%; min-height: 42px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); color: var(--ink); transition: border-color .15s, box-shadow .15s, background-color .15s; }
+  .input::placeholder { color: var(--muted); opacity: .85; }
+  .input:focus { outline: none; border-color: var(--ink); background: #fff; box-shadow: 0 0 0 3px rgba(16, 17, 19, .08); }
+
+  .status-card { grid-column: span 4; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; border-color: #17181b; background: #111214; color: #fff; box-shadow: 0 24px 46px -32px rgba(0, 0, 0, .65); }
+  .nas-state { display: flex; align-items: center; gap: 10px; }
+  .nas-state b { font-size: 2.35rem; font-weight: 750; letter-spacing: -.04em; line-height: 1.05; }
+  .orb { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #4b4d55; }
+  .orb.on { background: #32d27a; box-shadow: 0 0 0 4px rgba(50, 210, 122, .18); }
+  .orb.off { background: #ff6b6b; box-shadow: 0 0 0 4px rgba(255, 107, 107, .18); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 999px; background: rgba(255, 255, 255, .06); font-size: .72rem; color: rgba(255, 255, 255, .55); white-space: nowrap; }
+  .chip b { font-weight: 650; color: #fff; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .metrics-card { grid-column: span 8; padding: 14px; }
+  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; height: 100%; }
+  .metric { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: #fafafa; }
+  .metric-wide { grid-column: 1 / -1; }
+  .metric-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--soft-strong); color: var(--ink); line-height: 0; }
+  .metric-icon .icon { display: block; width: 19px; height: 19px; }
+  .icon-cyan { background: var(--cyan-soft); color: var(--cyan); }
+  .icon-green { background: var(--green-soft); color: var(--green); }
+  .icon-orange { background: var(--orange-soft); color: var(--orange); }
+  .metric-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .metric-label { font-size: .7rem; font-weight: 500; color: var(--muted); }
+  .metric-body b { font-size: .86rem; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .metric-wide .metric-body b { font-size: 1.05rem; letter-spacing: -.02em; }
+
+  .schedule-card { grid-column: span 7; display: flex; flex-direction: column; gap: 14px; border-color: #efcc62; background-color: var(--yellow); background-image: radial-gradient(rgba(23, 20, 12, .1) 1px, transparent 1.2px); background-size: 14px 14px; color: #17140c; }
+  .schedule-card .card-title h2 { color: #17140c; }
+  .rules { display: grid; flex: 1; gap: 8px; align-content: center; }
+  .rules:empty { flex: 1; display: flex; align-items: center; }
+  .rules:empty::before { content: "暂无规则"; display: block; flex: 1; padding: 16px 12px; border: 1px dashed rgba(23, 20, 12, .22); border-radius: 14px; text-align: center; font-size: .78rem; color: rgba(23, 20, 12, .6); }
+  .rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid rgba(23, 20, 12, .06); border-radius: 14px; background: #fffdf7; }
+  .time-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 6px; width: 104px; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 999px; background: var(--soft-strong); color: var(--ink); font-size: .8rem; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color .15s, box-shadow .15s; }
+  .time-btn:hover { background: #e9e9ec; }
+  .time-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .time-btn[aria-expanded="true"] { background: #fff; box-shadow: 0 0 0 2px var(--ink); }
+  .time-btn .icon { width: 14px; height: 14px; opacity: .5; }
+  .time-picker { position: fixed; z-index: 40; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 172px; padding: 8px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 20px 48px -16px rgba(16, 17, 19, .38); }
+  .time-col-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .time-col-label { font-size: .66rem; font-weight: 600; color: var(--muted); text-align: center; letter-spacing: .08em; }
+  .time-col { position: relative; display: flex; flex-direction: column; gap: 2px; max-height: min(216px, 42vh); overflow-y: auto; overscroll-behavior: contain; }
+  .time-col::-webkit-scrollbar { width: 4px; }
+  .time-col::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  .time-col::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--line-strong); }
+  .time-col::-webkit-scrollbar-track { background: transparent; }
+  .time-opt { flex: none; display: block; width: 100%; padding: 5px 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: .8rem; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .time-opt:hover { background: var(--soft); }
+  .time-opt.selected { background: var(--ink); color: #fff; }
+  .time-opt:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .icon-btn { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--soft-strong); color: var(--muted); font-size: 1.15rem; line-height: 1; transition: background-color .15s, color .15s; }
+  .icon-btn:hover { background: var(--red-soft); color: var(--red); }
+  .icon-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .rule .icon-btn { margin-left: auto; }
+  .days { display: flex; flex-wrap: wrap; flex: 1 1 280px; gap: 6px; min-width: 0; }
+  .day { position: relative; flex: none; }
+  .day input, .seg input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+  .day span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--soft-strong); font-size: .78rem; font-weight: 650; color: var(--muted); cursor: pointer; transition: background-color .12s, color .12s; }
+  .day input:checked + span { background: var(--ink); color: #fff; }
+  .day input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .seg { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 999px; background: var(--soft-strong); }
+  .seg label { position: relative; }
+  .seg span { display: block; padding: 4px 11px; border-radius: 999px; font-size: .76rem; font-weight: 650; color: var(--muted); white-space: nowrap; cursor: pointer; transition: background-color .12s, color .12s; }
+  .seg input:checked + span { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(16, 17, 19, .12); }
+  .seg .on input:checked + span { background: var(--green-soft); }
+  .seg .off input:checked + span { background: var(--orange-soft); }
+  .seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  .firmware-card { grid-column: span 5; display: flex; flex-direction: column; gap: 14px; }
+  .fw-info { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
+  .fw-info b { font-size: 1.5rem; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .fw-upload { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+  .file { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 50px; padding: 7px 12px 7px 7px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); cursor: pointer; transition: border-color .15s, background-color .15s; }
+  .file:hover { border-color: var(--line-strong); background: #f2f2f4; }
+  .file:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(16, 17, 19, .08); }
+  .file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .file-btn { flex: none; padding: 6px 11px; border: 1px solid transparent; border-radius: 999px; background: var(--purple-soft); font-size: .76rem; font-weight: 650; color: var(--purple); }
+  .file-name { min-width: 0; overflow: hidden; font-size: .78rem; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+  progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 999px; background: var(--soft-strong); overflow: hidden; -webkit-appearance: none; appearance: none; }
+  progress::-webkit-progress-bar { border-radius: 999px; background: var(--soft-strong); }
+  progress::-webkit-progress-value { border-radius: 999px; background: repeating-linear-gradient(135deg, var(--cyan) 0 7px, #67c9e4 7px 14px); }
+  progress::-moz-progress-bar { border-radius: 999px; background: var(--cyan); }
+
+  .events-card { grid-column: span 12; display: flex; flex-direction: column; }
+  .events-card .card-title { margin-bottom: 10px; }
+  .events { display: grid; flex: 1; gap: 4px; align-content: start; }
+  .events li { display: flex; align-items: flex-start; gap: 12px; padding: 4px 0; font-size: .82rem; color: var(--ink); }
+  .events .t { flex: none; padding: 2px 8px; border-radius: 7px; background: var(--soft); color: var(--muted); font-size: .7rem; font-weight: 500; line-height: 1.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .events .event-text { flex: 1; min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
+  .events:empty { place-items: center; align-content: center; }
+  .events:empty::before { content: "暂无事件"; font-size: .8rem; color: var(--muted); }
+
+  .msg { margin-top: 10px; padding: 8px 11px; border-radius: 12px; background: var(--soft); font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+  .msg:empty { display: none; }
+  .msg.bad { background: var(--red-soft); color: var(--red); }
+  .msg.good { background: var(--green-soft); color: var(--green); }
+  .status-card .msg { margin-top: 0; background: rgba(255, 255, 255, .08); color: rgba(255, 255, 255, .8); }
+  .status-card .msg.good { background: rgba(50, 210, 122, .16); color: #a7f3c5; }
+  .status-card .msg.bad { background: rgba(255, 107, 107, .16); color: #ffc1c1; }
+  .schedule-card .msg, .firmware-card .msg { margin-top: 0; }
+  .schedule-card .msg { background: rgba(255, 255, 255, .62); color: rgba(23, 20, 12, .72); }
+
+  .dialog { width: min(380px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 22px; background: #fff; color: var(--ink); box-shadow: 0 30px 70px -20px rgba(2, 6, 23, .4); }
+  .dialog::backdrop { background: rgba(9, 10, 13, .5); }
+  .dialog h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 750; }
+  .dialog p { margin: 0 0 18px; font-size: .84rem; line-height: 1.6; color: var(--muted); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  @media (max-width: 1080px) {
+    .rule { gap: 6px; padding: 8px; }
+    .days { flex-basis: 0; gap: 4px; }
+    .day span { width: 30px; height: 30px; font-size: .76rem; }
+    .time-btn { width: 96px; padding-left: 8px; padding-right: 6px; }
+    .seg span { padding: 4px 9px; }
+    .icon-btn { width: 28px; height: 28px; }
+  }
+  @media (max-width: 1000px) {
+    .status-card, .metrics-card, .schedule-card, .firmware-card, .events-card { grid-column: span 12; }
+  }
+  @media (max-width: 640px) {
+    .topbar { padding-top: 16px; padding-bottom: 12px; }
+    .topbar, main { padding-left: 14px; padding-right: 14px; }
+    main { padding-bottom: 24px; }
+    .bento { padding: 12px; gap: 12px; border-radius: 24px; background-size: 12px 12px; }
+    .card { padding: 16px; border-radius: 18px; }
+    .conn span { display: none; }
+    .conn { justify-content: center; width: 36px; padding: 0; }
+    .top-actions { gap: 6px; }
+    .metrics { grid-template-columns: 1fr; }
+    .metric-wide { grid-column: auto; }
+    .days { flex-basis: 100%; }
+    .time-btn { flex: 1 1 100px; }
+    .events li { gap: 8px; }
+    .events .t { padding: 2px 6px; font-size: .68rem; }
+  }
+  @media (max-width: 400px) {
+    .bento { padding: 8px; gap: 10px; border-radius: 20px; }
+    .card { padding: 14px; border-radius: 16px; }
+    .rule { padding: 8px; gap: 6px; }
+    .time-btn { flex: 0 1 92px; width: 92px; padding-left: 8px; padding-right: 4px; }
+    .day span { width: 29px; height: 29px; font-size: .74rem; }
+    .days { gap: 3px; }
+    .seg span { padding: 4px 8px; font-size: .74rem; }
+    .icon-btn { width: 26px; height: 26px; font-size: 1.05rem; }
+    .btn { padding: 8px 13px; }
+    .nas-state b { font-size: 2rem; }
+    .metric-wide .metric-body b { font-size: .95rem; }
+  }
+  @media (min-width: 1001px) {
+    body { display: flex; flex-direction: column; }
+    main { flex: 1; display: flex; flex-direction: column; }
+    .bento { flex: 1; align-content: stretch; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg class="icon" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+    </span>
+    <h1>NAS 电源</h1>
+  </div>
+  <div class="top-actions">
+    <span class="conn" title="设备连接状态"><i class="dot" id="connDot"></i><span id="connText">未连接</span></span>
+    <button type="button" class="btn btn-primary" onclick="toggleAuth()">令牌</button>
+  </div>
+</header>
+
+<main id="app" class="locked">
+  <section class="card auth hidden" id="authCard">
+    <h2>访问令牌</h2>
+    <form class="auth-form" onsubmit="saveToken();return false">
+      <input class="input" type="password" id="tokenInput" placeholder="访问令牌" autocomplete="off" aria-label="访问令牌">
+      <button type="submit" class="btn btn-primary">进入</button>
+    </form>
+    <div class="msg" id="authMsg" role="status"></div>
+  </section>
+
+  <div class="bento">
+    <section class="card status-card">
+      <div>
+        <div class="nas-state"><span class="orb" id="nasOrb"></span><b id="stNas">—</b></div>
+        <div class="chips">
+          <span class="chip">计划 <b id="stDesired">—</b></span>
+          <span class="chip">动作 <b id="stAction">—</b></span>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <button type="button" class="btn btn-on" onclick="manual('on')">开机</button>
+        <button type="button" class="btn btn-off" onclick="manual('off')">关机</button>
+        <button type="button" class="btn btn-dark-ghost" onclick="rebootDevice()">重启设备</button>
+      </div>
+      <div class="msg" id="stMsg" role="status"></div>
+    </section>
+
+    <section class="card metrics-card">
+      <div class="metrics">
+        <div class="metric metric-wide">
+          <span class="metric-icon icon-cyan" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>
+          </span>
+          <div class="metric-body"><span class="metric-label">时间</span><b id="stTime">—</b></div>
+        </div>
+        <div class="metric">
+          <span class="metric-icon icon-green" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M3 9.5A12 12 0 0 1 21 9.5"/><path d="M7.5 13A8 8 0 0 1 16.5 13"/><circle cx="12" cy="17.5" r="1.3"/></svg>
+          </span>
+          <div class="metric-body"><span class="metric-label">Wi‑Fi</span><b id="stWifi">—</b></div>
+        </div>
+        <div class="metric">
+          <span class="metric-icon icon-orange" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="2"/><path d="M9.5 3.5v4m5-4v4m-5 9v4m5-4v4M3.5 9.5h4m-4 5h4m9-5h4m-4 5h4"/></svg>
+          </span>
+          <div class="metric-body"><span class="metric-label">内存</span><b id="stHeap">—</b></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card schedule-card">
+      <div class="card-title"><h2>定时任务</h2></div>
+      <div class="rules" id="rules"></div>
+      <div class="row">
+        <button type="button" class="btn btn-light" id="addRuleBtn" onclick="addRule()">+ 添加规则</button>
+        <button type="button" class="btn btn-primary" onclick="saveRules()">保存</button>
+      </div>
+      <div class="msg" id="ruleMsg" role="status"></div>
+    </section>
+
+    <section class="card firmware-card">
+      <div class="card-title"><h2>固件升级</h2></div>
+      <div class="fw-info">
+        <span class="metric-label">当前固件</span>
+        <b id="fwMeta">—</b>
+      </div>
+      <div class="fw-upload">
+        <label class="file" for="otaFile">
+          <input type="file" id="otaFile" accept=".bin">
+          <span class="file-btn">选择固件</span>
+          <span class="file-name" id="otaFileName">未选择文件</span>
+        </label>
+        <button type="button" class="btn btn-primary" id="otaBtn" onclick="otaUpload()">升级</button>
+      </div>
+      <progress id="otaProgress" max="100" value="0" class="hidden"></progress>
+      <div class="msg" id="otaMsg" role="status"></div>
+    </section>
+
+    <section class="card events-card">
+      <div class="card-title"><h2>事件记录</h2></div>
+      <ul class="events" id="events"></ul>
+    </section>
+  </div>
+</main>
+
+<dialog id="confirmDlg" class="dialog" aria-labelledby="confirmTitle">
+  <h3 id="confirmTitle">确认</h3>
+  <p id="confirmText"></p>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-ghost" id="confirmCancel">取消</button>
+    <button type="button" class="btn btn-primary" id="confirmOk">确认</button>
+  </div>
+</dialog>
+
+<div id="timePicker" class="time-picker hidden" role="dialog" aria-label="选择时间">
+  <div class="time-col-wrap">
+    <span class="time-col-label">时</span>
+    <div class="time-col" id="hourList" role="listbox" aria-label="小时"></div>
+  </div>
+  <div class="time-col-wrap">
+    <span class="time-col-label">分</span>
+    <div class="time-col" id="minuteList" role="listbox" aria-label="分钟"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = 'fnosCtlToken';
+const DAY_NAMES = ['日', '一', '二', '三', '四', '五', '六'];
+
+let token = '';
+let rulesModel = [];
+let pollTimer = null;
+let statusBusy = false;
+let lastEvents = '';
+
+try {
+  token = localStorage.getItem(TOKEN_KEY) || '';
+} catch (e) {
+  token = '';
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function setText(id, text) {
+  const el = $(id);
+  if (el && el.textContent !== text) {
+    el.textContent = text;
+  }
+}
+
+function setMsg(id, text, kind) {
+  const el = $(id);
+  el.textContent = text || '';
+  el.className = 'msg' + (kind ? ' ' + kind : '');
+}
+
+function setConn(ok) {
+  $('connDot').className = 'dot ' + (ok ? 'ok' : 'bad');
+  setText('connText', ok ? '已连接' : '未连接');
+}
+
+function showAuth(message) {
+  $('app').classList.toggle('locked', !token);
+  $('authCard').classList.remove('hidden');
+  setMsg('authMsg', message || '', message ? 'bad' : '');
+}
+
+function toggleAuth() {
+  if (!token || !$('authCard').classList.contains('hidden')) {
+    if (!token) {
+      showAuth('');
+    } else {
+      $('authCard').classList.add('hidden');
+      setMsg('authMsg', '');
+    }
+    return;
+  }
+  showAuth('');
+}
+
+function saveToken() {
+  const value = $('tokenInput').value.trim();
+  if (!value) {
+    setMsg('authMsg', '请输入令牌', 'bad');
+    return;
+  }
+  token = value;
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch (e) {}
+  setMsg('authMsg', '');
+  $('authCard').classList.add('hidden');
+  $('app').classList.remove('locked');
+  $('tokenInput').value = '';
+  loadRules();
+  updateStatus();
+  startPolling();
+}
+
+function apiHeaders(extra) {
+  const headers = Object.assign({}, extra || {});
+  if (token) {
+    headers['X-Auth-Token'] = token;
+  }
+  return headers;
+}
+
+async function api(path, options) {
+  options = options || {};
+  let res;
+  try {
+    res = await fetch(path, {
+      method: options.method || 'GET',
+      headers: apiHeaders(options.headers),
+      body: options.body
+    });
+  } catch (e) {
+    throw new Error('无法连接设备');
+  }
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch (e) {
+    data = null;
+  }
+  if (res.status === 401) {
+    token = '';
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch (e) {}
+    setConn(false);
+    showAuth('访问令牌错误，请重新输入');
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) {
+    throw new Error((data && data.error) || ('HTTP ' + res.status));
+  }
+  return data;
+}
+
+function actionText(a) {
+  if (a === 'wait_on') return '开机中';
+  if (a === 'wait_off') return '关机中';
+  return '空闲';
+}
+
+function renderStatus(d) {
+  setText('stTime', d.time || '—');
+  setText('stWifi', d.wifi_connected ? (d.ip + ' · ' + d.rssi + ' dBm') : '—');
+
+  const online = !!d.nas_online;
+  setText('stNas', online ? '在线' : '离线');
+  const orb = $('nasOrb');
+  if (orb) {
+    orb.className = 'orb ' + (online ? 'on' : 'off');
+  }
+
+  setText('stDesired', d.desired === 'on' ? '开机' : (d.desired === 'off' ? '关机' : '—'));
+  setText('stAction', actionText(d.action));
+  setText('stHeap', Number.isFinite(d.free_heap) ? Math.round(d.free_heap / 1024) + ' KB' : '—');
+
+  const fw = [];
+  if (d.fw_version) fw.push(d.fw_version);
+  if (d.partition) fw.push(d.partition);
+  setText('fwMeta', fw.length ? fw.join(' · ') : '—');
+
+  const events = d.events || [];
+  const sig = JSON.stringify(events);
+  if (sig === lastEvents) {
+    return;
+  }
+  lastEvents = sig;
+
+  const list = $('events');
+  const frag = document.createDocumentFragment();
+  events.slice().reverse().forEach((ev) => {
+    const li = document.createElement('li');
+    const time = document.createElement('span');
+    time.className = 't';
+    time.textContent = ev.time;
+    li.appendChild(time);
+    const text = document.createElement('span');
+    text.className = 'event-text';
+    text.textContent = ev.msg;
+    li.appendChild(text);
+    frag.appendChild(li);
+  });
+  list.textContent = '';
+  list.appendChild(frag);
+}
+
+async function updateStatus() {
+  if (!token || statusBusy) {
+    return;
+  }
+  statusBusy = true;
+  try {
+    const data = await api('/api/status');
+    renderStatus(data);
+    setConn(true);
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setConn(false);
+    }
+  } finally {
+    statusBusy = false;
+  }
+}
+
+function startPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+  }
+  pollTimer = setInterval(() => {
+    if (token && !document.hidden) {
+      updateStatus();
+    }
+  }, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && token) {
+    updateStatus();
+  }
+});
+
+const timePicker = $('timePicker');
+const hourList = $('hourList');
+const minuteList = $('minuteList');
+let pickerRule = null;
+let pickerAnchor = null;
+let pickerBuilt = false;
+
+function timeLabel(rule) {
+  return pad2(rule.hour) + ':' + pad2(rule.minute);
+}
+
+function addPickerOption(list, value) {
+  const opt = document.createElement('button');
+  opt.type = 'button';
+  opt.className = 'time-opt';
+  opt.dataset.value = String(value);
+  opt.textContent = pad2(value);
+  opt.setAttribute('role', 'option');
+  opt.setAttribute('aria-selected', 'false');
+  list.appendChild(opt);
+}
+
+function buildTimePicker() {
+  if (pickerBuilt) {
+    return;
+  }
+  pickerBuilt = true;
+  for (let h = 0; h < 24; h++) {
+    addPickerOption(hourList, h);
+  }
+  for (let m = 0; m < 60; m++) {
+    addPickerOption(minuteList, m);
+  }
+}
+
+function markPickerValue(list, value) {
+  Array.prototype.forEach.call(list.children, (opt) => {
+    const selected = Number(opt.dataset.value) === value;
+    opt.classList.toggle('selected', selected);
+    opt.setAttribute('aria-selected', selected ? 'true' : 'false');
+  });
+}
+
+function centerPickerValue(list) {
+  const selected = list.querySelector('.time-opt.selected');
+  if (!selected) {
+    return;
+  }
+  const listRect = list.getBoundingClientRect();
+  const itemRect = selected.getBoundingClientRect();
+  list.scrollTop += itemRect.top - listRect.top - (listRect.height - itemRect.height) / 2;
+}
+
+function updatePickerButton() {
+  const label = pickerAnchor && pickerAnchor.querySelector('.time-text');
+  if (label && pickerRule) {
+    label.textContent = timeLabel(pickerRule);
+  }
+}
+
+function positionTimePicker() {
+  const rect = pickerAnchor.getBoundingClientRect();
+  const width = timePicker.offsetWidth;
+  const height = timePicker.offsetHeight;
+  let left = rect.left + rect.width / 2 - width / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+  let top = rect.bottom + 8;
+  if (top + height > window.innerHeight - 8) {
+    top = rect.top - height - 8;
+  }
+  if (top < 8) {
+    top = Math.max(8, window.innerHeight - height - 8);
+  }
+  timePicker.style.left = left + 'px';
+  timePicker.style.top = top + 'px';
+}
+
+function openTimePicker(rule, anchor) {
+  if (pickerAnchor === anchor && pickerRule) {
+    closeTimePicker();
+    return;
+  }
+  closeTimePicker();
+  buildTimePicker();
+  pickerRule = rule;
+  pickerAnchor = anchor;
+  markPickerValue(hourList, rule.hour);
+  markPickerValue(minuteList, rule.minute);
+  timePicker.classList.remove('hidden');
+  anchor.setAttribute('aria-expanded', 'true');
+  positionTimePicker();
+  centerPickerValue(hourList);
+  centerPickerValue(minuteList);
+}
+
+function closeTimePicker() {
+  if (!pickerRule) {
+    return;
+  }
+  pickerRule = null;
+  timePicker.classList.add('hidden');
+  if (pickerAnchor) {
+    pickerAnchor.setAttribute('aria-expanded', 'false');
+  }
+  pickerAnchor = null;
+}
+
+timePicker.addEventListener('click', (event) => {
+  const opt = event.target.closest ? event.target.closest('.time-opt') : null;
+  if (!opt || !pickerRule) {
+    return;
+  }
+  const value = Number(opt.dataset.value);
+  if (!Number.isFinite(value)) {
+    return;
+  }
+  if (opt.parentElement === hourList) {
+    pickerRule.hour = value;
+    markPickerValue(hourList, value);
+    updatePickerButton();
+  } else {
+    pickerRule.minute = value;
+    markPickerValue(minuteList, value);
+    updatePickerButton();
+    closeTimePicker();
+  }
+});
+
+document.addEventListener('pointerdown', (event) => {
+  if (!pickerRule) {
+    return;
+  }
+  if (timePicker.contains(event.target) || (pickerAnchor && pickerAnchor.contains(event.target))) {
+    return;
+  }
+  closeTimePicker();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && pickerRule) {
+    closeTimePicker();
+  }
+});
+
+window.addEventListener('resize', closeTimePicker);
+window.addEventListener('scroll', (event) => {
+  if (!pickerRule) {
+    return;
+  }
+  if (event.target instanceof Node && timePicker.contains(event.target)) {
+    return;
+  }
+  closeTimePicker();
+}, true);
+
+function renderRules() {
+  closeTimePicker();
+  const wrap = $('rules');
+  const frag = document.createDocumentFragment();
+
+  rulesModel.forEach((rule, index) => {
+    const card = document.createElement('div');
+    card.className = 'rule';
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'icon-btn';
+    del.textContent = '×';
+    del.title = '删除规则';
+    del.setAttribute('aria-label', '删除规则 ' + (index + 1));
+    del.addEventListener('click', () => {
+      rulesModel.splice(index, 1);
+      renderRules();
+    });
+
+    const days = document.createElement('div');
+    days.className = 'days';
+    days.setAttribute('role', 'group');
+    days.setAttribute('aria-label', '星期');
+    DAY_NAMES.forEach((name, bit) => {
+      const day = document.createElement('label');
+      day.className = 'day';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!(rule.days & (1 << bit));
+      cb.setAttribute('aria-label', '周' + name);
+      cb.addEventListener('change', () => {
+        rule.days = cb.checked ? (rule.days | (1 << bit)) : (rule.days & ~(1 << bit));
+      });
+      const chip = document.createElement('span');
+      chip.textContent = name;
+      day.appendChild(cb);
+      day.appendChild(chip);
+      days.appendChild(day);
+    });
+
+    const time = document.createElement('button');
+    time.type = 'button';
+    time.className = 'time-btn';
+    time.setAttribute('aria-haspopup', 'dialog');
+    time.setAttribute('aria-expanded', 'false');
+    const timeText = document.createElement('span');
+    timeText.className = 'time-text';
+    timeText.textContent = timeLabel(rule);
+    time.appendChild(timeText);
+    time.insertAdjacentHTML('beforeend', '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>');
+    time.addEventListener('click', () => {
+      openTimePicker(rule, time);
+    });
+
+    const seg = document.createElement('div');
+    seg.className = 'seg';
+    seg.setAttribute('role', 'radiogroup');
+    seg.setAttribute('aria-label', '动作');
+    [['on', '开机'], ['off', '关机']].forEach(([value, text]) => {
+      const item = document.createElement('label');
+      item.className = value;
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'action-' + index;
+      radio.value = value;
+      radio.checked = rule.action === value;
+      radio.addEventListener('change', () => {
+        if (radio.checked) {
+          rule.action = value;
+        }
+      });
+      const span = document.createElement('span');
+      span.textContent = text;
+      item.appendChild(radio);
+      item.appendChild(span);
+      seg.appendChild(item);
+    });
+
+    card.appendChild(days);
+    card.appendChild(time);
+    card.appendChild(seg);
+    card.appendChild(del);
+    frag.appendChild(card);
+  });
+
+  wrap.textContent = '';
+  wrap.appendChild(frag);
+  const addBtn = $('addRuleBtn');
+  if (addBtn) {
+    addBtn.disabled = rulesModel.length >= 16;
+  }
+}
+
+async function loadRules() {
+  if (!token) {
+    return;
+  }
+  try {
+    const data = await api('/api/schedule');
+    rulesModel = (data.rules || []).map((r) => ({
+      days: r.days,
+      hour: r.hour,
+      minute: r.minute,
+      action: r.action === 'on' ? 'on' : 'off'
+    }));
+    renderRules();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('ruleMsg', e.message, 'bad');
+    }
+  }
+}
+
+function addRule() {
+  if (rulesModel.length >= 16) {
+    return;
+  }
+  rulesModel.push({ days: 127, hour: 8, minute: 30, action: 'on' });
+  renderRules();
+}
+
+async function saveRules() {
+  if (!rulesModel.length) {
+    setMsg('ruleMsg', '至少一条规则', 'bad');
+    return;
+  }
+  for (const r of rulesModel) {
+    if (!r.days) {
+      setMsg('ruleMsg', '请选择星期', 'bad');
+      return;
+    }
+    if (!Number.isInteger(r.hour) || r.hour < 0 || r.hour > 23 ||
+        !Number.isInteger(r.minute) || r.minute < 0 || r.minute > 59) {
+      setMsg('ruleMsg', '时间不合法', 'bad');
+      return;
+    }
+  }
+  const payload = {
+    rules: rulesModel.map((r) => ({
+      days: r.days,
+      hour: r.hour,
+      minute: r.minute,
+      action: r.action
+    }))
+  };
+  try {
+    await api('/api/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    await loadRules();
+    setMsg('ruleMsg', '已保存', 'good');
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('ruleMsg', e.message, 'bad');
+    }
+  }
+}
+
+function askConfirm(title, text, okText, danger) {
+  const dlg = $('confirmDlg');
+  if (!dlg || typeof dlg.showModal !== 'function') {
+    return Promise.resolve(window.confirm(title + '\n' + text));
+  }
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  const ok = $('confirmOk');
+  ok.textContent = okText || '确认';
+  ok.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
+  return new Promise((resolve) => {
+    dlg.returnValue = '';
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    $('confirmCancel').onclick = () => dlg.close('cancel');
+    ok.onclick = () => dlg.close('ok');
+    dlg.showModal();
+  });
+}
+
+async function manual(action) {
+  if (action === 'off' && !(await askConfirm('关闭 NAS', '将立即向 NAS 发送关机指令，确定继续？', '关机', true))) {
+    return;
+  }
+  try {
+    await api('/api/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action })
+    });
+    setMsg('stMsg', action === 'on' ? '开机中' : '关机中', 'good');
+    updateStatus();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('stMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function rebootDevice() {
+  if (!(await askConfirm('重启设备', 'ESP32 将重启，网页会短暂断开连接。', '重启', false))) {
+    return;
+  }
+  try {
+    await api('/api/reboot', { method: 'POST' });
+    setMsg('stMsg', '重启中', 'good');
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('stMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function otaUpload() {
+  const file = $('otaFile').files[0];
+  if (!file) {
+    setMsg('otaMsg', '请选择固件', 'bad');
+    return;
+  }
+  if (!token) {
+    showAuth('');
+    return;
+  }
+  if (!(await askConfirm('固件升级', '升级完成后设备会自动重启，期间请勿断电。', '开始升级', true))) {
+    return;
+  }
+
+  const bar = $('otaProgress');
+  const btn = $('otaBtn');
+  bar.classList.remove('hidden');
+  bar.value = 0;
+  btn.disabled = true;
+  setMsg('otaMsg', '');
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota');
+  xhr.setRequestHeader('X-Auth-Token', token);
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  let lastPct = -1;
+  xhr.upload.onprogress = (event) => {
+    if (!event.lengthComputable) {
+      return;
+    }
+    const pct = Math.round((event.loaded / event.total) * 100);
+    if (pct === lastPct) {
+      return;
+    }
+    lastPct = pct;
+    bar.value = pct;
+  };
+  xhr.onload = () => {
+    let data = null;
+    try {
+      data = JSON.parse(xhr.responseText);
+    } catch (e) {
+      data = null;
+    }
+    if (xhr.status >= 200 && xhr.status < 300) {
+      setMsg('otaMsg', '升级完成，重启中…', 'good');
+      setTimeout(() => location.reload(), 9000);
+    } else {
+      btn.disabled = false;
+      setMsg('otaMsg', (data && data.error) || ('HTTP ' + xhr.status), 'bad');
+    }
+  };
+  xhr.onerror = () => {
+    btn.disabled = false;
+    setMsg('otaMsg', '上传中断', 'bad');
+  };
+  xhr.send(file);
+}
+
+$('otaFile').addEventListener('change', () => {
+  const file = $('otaFile').files[0];
+  setText('otaFileName', file ? file.name + (file.size ? ' · ' + Math.round(file.size / 1024) + ' KB' : '') : '未选择文件');
+});
+
+if (!token) {
+  showAuth('');
+} else {
+  $('app').classList.remove('locked');
+  loadRules();
+  updateStatus();
+  startPolling();
+}
+</script>
+</body>
+</html>
