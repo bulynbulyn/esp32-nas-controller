@@ -29,6 +29,7 @@
 .
 ├── README.md
 ├── AGENTS.md
+├── LICENSE
 ├── nas-setup-espctl.sh          # 在 NAS 上创建受限关机账号的脚本
 ├── docs/
 │   └── screenshot.png           # 网页界面截图
@@ -277,3 +278,7 @@ curl -X POST http://<ESP32_IP>/api/power \
 - [firmware/main/nas_ctl.c](firmware/main/nas_ctl.c)：调度、WOL、SSH 和状态机
 - [setup/hostkeys-to-c.py](setup/hostkeys-to-c.py)：主机密钥数组生成工具
 - [nas-setup-espctl.sh](nas-setup-espctl.sh)：NAS 侧受限账号安装脚本
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
