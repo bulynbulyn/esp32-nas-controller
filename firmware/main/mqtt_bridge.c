@@ -31,6 +31,16 @@ void mqtt_bridge_tick(void)
 {
 }
 
+bool mqtt_bridge_is_enabled(void)
+{
+    return false;
+}
+
+bool mqtt_bridge_is_connected(void)
+{
+    return false;
+}
+
 #else
 
 #include "esp_crt_bundle.h"
@@ -596,6 +606,16 @@ void mqtt_bridge_tick(void)
         snprintf(s_last_signature, sizeof(s_last_signature), "%s", signature);
         s_next_status_ms = now + MQTT_STATUS_INTERVAL_MS;
     }
+}
+
+bool mqtt_bridge_is_enabled(void)
+{
+    return true;
+}
+
+bool mqtt_bridge_is_connected(void)
+{
+    return s_connected;
 }
 
 #endif

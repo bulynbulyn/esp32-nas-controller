@@ -23,6 +23,7 @@
     --orange-soft: rgba(232, 150, 12, .14);
     --purple: #7c5cf0;
     --purple-soft: rgba(124, 92, 240, .12);
+    --blue: #2f6fed;
     --red: #e5484d;
     --red-soft: rgba(229, 72, 77, .10);
     --yellow: #f7d774;
@@ -87,8 +88,6 @@
   .btn-ghost:hover { background: rgba(16, 17, 19, .06); color: var(--ink); }
   .btn-on { background: #fff; color: var(--ink); }
   .btn-on:hover { background: #e9e9ec; }
-  .btn-off { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .08); color: #ffb3b3; }
-  .btn-off:hover { background: rgba(255, 255, 255, .14); }
   .btn-dark-ghost { background: transparent; color: rgba(255, 255, 255, .65); }
   .btn-dark-ghost:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 
@@ -104,6 +103,8 @@
   .input:focus { outline: none; border-color: var(--ink); background: #fff; box-shadow: 0 0 0 3px rgba(16, 17, 19, .08); }
 
   .status-card { grid-column: span 4; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; border-color: #17181b; background: #111214; color: #fff; box-shadow: 0 24px 46px -32px rgba(0, 0, 0, .65); }
+  .status-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .status-head .btn { min-height: 32px; padding: 6px 12px; font-size: .74rem; }
   .nas-state { display: flex; align-items: center; gap: 10px; }
   .nas-state b { font-size: 2.35rem; font-weight: 750; letter-spacing: -.04em; line-height: 1.05; }
   .orb { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #4b4d55; }
@@ -112,26 +113,47 @@
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 999px; background: rgba(255, 255, 255, .06); font-size: .72rem; color: rgba(255, 255, 255, .55); white-space: nowrap; }
   .chip b { font-weight: 650; color: #fff; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .switch-stack { display: flex; flex-direction: column; gap: 8px; }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .switch-label { flex: none; font-size: .74rem; font-weight: 600; color: rgba(255, 255, 255, .62); white-space: nowrap; }
+  .slide-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; flex: 1 1 auto; max-width: 172px; height: 38px; padding: 4px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; background: rgba(255, 255, 255, .07); transition: background-color .18s, border-color .18s; }
+  .slide-thumb { position: absolute; top: 4px; left: 4px; width: calc(50% - 4px); height: calc(100% - 8px); border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .22); transition: transform .2s ease, opacity .15s; }
+  .slide-switch.is-busy .slide-thumb { opacity: .7; }
+  .slide-switch[data-state="on"] .slide-thumb { transform: translateX(100%); }
+  .slide-switch[data-state="unknown"] .slide-thumb { opacity: 0; }
+  .slide-switch.tone-power[data-state="on"] { background: var(--green); border-color: var(--green); }
+  .slide-switch.tone-fn[data-state="on"] { background: var(--blue); border-color: var(--blue); }
+  .slide-opt { position: relative; z-index: 1; display: grid; place-items: center; min-width: 0; padding: 0; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, .58); font-size: .76rem; font-weight: 650; font-variant-numeric: tabular-nums; transition: color .15s; }
+  .slide-opt:hover:not(:disabled) { color: #fff; }
+  .slide-opt[aria-pressed="true"] { color: var(--ink); }
+  .slide-switch[data-state="on"] .slide-opt[aria-pressed="false"] { color: rgba(255, 255, 255, .82); }
+  .slide-opt:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .slide-switch .slide-opt:disabled { opacity: 1; cursor: default; }
+  .slide-switch .slide-opt:disabled[aria-pressed="true"] { color: var(--ink); }
   .next-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 10px; font-size: .74rem; color: rgba(255, 255, 255, .55); }
   .next-action b { color: #fff; font-weight: 650; font-variant-numeric: tabular-nums; }
   .next-action .note { color: #ffd27a; }
   .off-pending { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .08); font-size: .78rem; color: rgba(255, 255, 255, .82); }
   .off-pending .btn { min-height: 32px; padding: 6px 12px; font-size: .76rem; }
 
-  .metrics-card { grid-column: span 8; padding: 14px; }
-  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; height: 100%; }
-  .metric { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: #fafafa; }
-  .metric-wide { grid-column: 1 / -1; }
-  .metric-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--soft-strong); color: var(--ink); line-height: 0; }
-  .metric-icon .icon { display: block; width: 19px; height: 19px; }
+  .top-right { grid-column: span 8; display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
+  .metrics-card { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-height: 0; padding: 8px 12px; }
+  .metrics { display: grid; flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 8px; min-height: 0; }
+  .metric { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 9px; border: 1px solid var(--line); border-radius: 10px; background: #fafafa; }
+  .metric-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--soft-strong); color: var(--ink); line-height: 0; }
+  .metric-icon .icon { display: block; width: 14px; height: 14px; }
   .icon-cyan { background: var(--cyan-soft); color: var(--cyan); }
   .icon-green { background: var(--green-soft); color: var(--green); }
   .icon-orange { background: var(--orange-soft); color: var(--orange); }
-  .metric-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-  .metric-label { font-size: .7rem; font-weight: 500; color: var(--muted); }
-  .metric-body b { font-size: .86rem; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .metric-wide .metric-body b { font-size: 1.05rem; letter-spacing: -.02em; }
+  .icon-purple { background: var(--purple-soft); color: var(--purple); }
+  .metric-body { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+  .metric-label { font-size: .66rem; font-weight: 500; color: var(--muted); }
+  .metric-body b { font-size: .82rem; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .metric-time .metric-body b { font-size: .88rem; letter-spacing: -.02em; }
+  .links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .link-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--soft); font-size: .68rem; color: var(--muted); white-space: nowrap; }
+  .link-chip b { font-weight: 650; color: var(--ink); }
+  .link-chip .dot { flex: none; width: 6px; height: 6px; }
 
   .schedule-card { grid-column: span 7; display: flex; flex-direction: column; gap: 14px; border-color: #efcc62; background-color: var(--yellow); background-image: radial-gradient(rgba(23, 20, 12, .1) 1px, transparent 1.2px); background-size: 14px 14px; color: #17140c; }
   .schedule-card .card-title h2 { color: #17140c; }
@@ -174,13 +196,16 @@
   .seg .off input:checked + span { background: var(--orange-soft); }
   .seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .override { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+  .override-card { flex: none; padding: 16px 20px; }
+  .override { display: flex; flex-direction: column; gap: 8px; }
   .override-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
   .override-head h3 { margin: 0; font-size: .82rem; font-weight: 750; letter-spacing: -.01em; }
-  .override-state { font-size: .74rem; color: rgba(23, 20, 12, .68); font-variant-numeric: tabular-nums; }
+  .override-card .override-head h3 { font-size: .93rem; }
+  .override-state { font-size: .74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   .override-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .override-actions .btn { min-height: 32px; padding: 6px 11px; font-size: .76rem; background: rgba(255, 255, 255, .62); }
-  .override-actions .btn:hover { background: #fff; }
+  .override-actions .btn { min-height: 30px; padding: 6px 10px; font-size: .76rem; background: var(--soft); }
+  .override-actions .btn:hover { background: var(--soft-strong); }
+  .override-card .msg { margin-top: 0; }
 
   .firmware-card { grid-column: span 5; display: flex; flex-direction: column; gap: 14px; }
   .fw-info { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
@@ -231,7 +256,7 @@
     .icon-btn { width: 28px; height: 28px; }
   }
   @media (max-width: 1000px) {
-    .status-card, .metrics-card, .schedule-card, .firmware-card, .events-card { grid-column: span 12; }
+    .status-card, .top-right, .schedule-card, .firmware-card, .events-card { grid-column: span 12; }
   }
   @media (max-width: 640px) {
     .topbar { padding-top: 16px; padding-bottom: 12px; }
@@ -242,8 +267,12 @@
     .conn span { display: none; }
     .conn { justify-content: center; width: 36px; padding: 0; }
     .top-actions { gap: 6px; }
-    .metrics { grid-template-columns: 1fr; }
-    .metric-wide { grid-column: auto; }
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; gap: 8px; }
+    .metric { gap: 7px; padding: 7px 8px; }
+    .metric-icon { width: 26px; height: 26px; border-radius: 8px; }
+    .metric-icon .icon { width: 14px; height: 14px; }
+    .metric-body b { font-size: .78rem; }
+    .metric-time .metric-body b { font-size: .82rem; }
     .days { flex-basis: 100%; }
     .time-btn { flex: 1 1 100px; }
     .events li { gap: 8px; }
@@ -260,7 +289,8 @@
     .icon-btn { width: 26px; height: 26px; font-size: 1.05rem; }
     .btn { padding: 8px 13px; }
     .nas-state b { font-size: 2rem; }
-    .metric-wide .metric-body b { font-size: .95rem; }
+    .metric-body b { font-size: .74rem; }
+    .metric-time .metric-body b { font-size: .78rem; }
   }
   @media (min-width: 1001px) {
     body { display: flex; flex-direction: column; }
@@ -299,19 +329,33 @@
   <div class="bento">
     <section class="card status-card">
       <div>
-        <div class="nas-state"><span class="orb" id="nasOrb"></span><b id="stNas">—</b></div>
+        <div class="status-head">
+          <div class="nas-state"><span class="orb" id="nasOrb"></span><b id="stNas">—</b></div>
+          <button type="button" class="btn btn-dark-ghost" onclick="rebootDevice()">重启设备</button>
+        </div>
         <div class="chips">
           <span class="chip">计划 <b id="stDesired">—</b></span>
           <span class="chip">动作 <b id="stAction">—</b></span>
         </div>
         <div class="next-action"><span>下次动作</span><b id="stNext">—</b><span class="note" id="stNextNote"></span></div>
       </div>
-      <div class="hero-actions">
-        <button type="button" class="btn btn-on" onclick="manual('on')">开机</button>
-        <button type="button" class="btn btn-off" onclick="manual('off')">关机</button>
-        <button type="button" class="btn btn-dark-ghost" onclick="fnconnect('on')">开启 FN Connect</button>
-        <button type="button" class="btn btn-dark-ghost" onclick="fnconnect('off')">关闭 FN Connect</button>
-        <button type="button" class="btn btn-dark-ghost" onclick="rebootDevice()">重启设备</button>
+      <div class="switch-stack" role="group" aria-label="电源与远程控制">
+        <div class="switch-row">
+          <span class="switch-label">电源</span>
+          <div class="slide-switch tone-power" id="powerSwitch" data-state="off" role="group" aria-label="电源">
+            <span class="slide-thumb" aria-hidden="true"></span>
+            <button type="button" class="slide-opt" data-value="off" aria-pressed="false" onclick="requestPower('off')">关机</button>
+            <button type="button" class="slide-opt" data-value="on" aria-pressed="false" onclick="requestPower('on')">开机</button>
+          </div>
+        </div>
+        <div class="switch-row">
+          <span class="switch-label">FN Connect</span>
+          <div class="slide-switch tone-fn" id="fnSwitch" data-state="unknown" role="group" aria-label="FN Connect">
+            <span class="slide-thumb" aria-hidden="true"></span>
+            <button type="button" class="slide-opt" data-value="off" aria-pressed="false" onclick="requestFn('off')">关闭</button>
+            <button type="button" class="slide-opt" data-value="on" aria-pressed="false" onclick="requestFn('on')">开启</button>
+          </div>
+        </div>
       </div>
       <div class="off-pending hidden" id="offPending" role="status">
         <span id="offPendingText">手动关机倒计时</span>
@@ -320,13 +364,20 @@
       <div class="msg" id="stMsg" role="status"></div>
     </section>
 
+    <div class="top-right">
     <section class="card metrics-card">
       <div class="metrics">
-        <div class="metric metric-wide">
+        <div class="metric metric-time">
           <span class="metric-icon icon-cyan" aria-hidden="true">
             <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>
           </span>
           <div class="metric-body"><span class="metric-label">时间</span><b id="stTime">—</b></div>
+        </div>
+        <div class="metric">
+          <span class="metric-icon icon-purple" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+          </span>
+          <div class="metric-body"><span class="metric-label">运行</span><b id="stUptime">—</b></div>
         </div>
         <div class="metric">
           <span class="metric-icon icon-green" aria-hidden="true">
@@ -341,16 +392,13 @@
           <div class="metric-body"><span class="metric-label">内存</span><b id="stHeap">—</b></div>
         </div>
       </div>
+      <div class="links" aria-label="远程连接状态">
+        <span class="link-chip" title="MQTT 连接状态"><i class="dot" id="mqttDot"></i><span>MQTT</span><b id="stMqtt">—</b></span>
+        <span class="link-chip" title="巴法云连接状态"><i class="dot" id="bemfaDot"></i><span>巴法云</span><b id="stBemfa">—</b></span>
+      </div>
     </section>
 
-    <section class="card schedule-card">
-      <div class="card-title"><h2>定时任务</h2></div>
-      <div class="rules" id="rules"></div>
-      <div class="row">
-        <button type="button" class="btn btn-light" id="addRuleBtn" onclick="addRule()">+ 添加规则</button>
-        <button type="button" class="btn btn-primary" onclick="saveRules()">保存</button>
-      </div>
-      <div class="msg" id="ruleMsg" role="status"></div>
+    <section class="card override-card">
       <div class="override">
         <div class="override-head">
           <h3>临时调整</h3>
@@ -366,6 +414,17 @@
         </div>
         <div class="msg" id="overrideMsg" role="status"></div>
       </div>
+    </section>
+    </div>
+
+    <section class="card schedule-card">
+      <div class="card-title"><h2>定时任务</h2></div>
+      <div class="rules" id="rules"></div>
+      <div class="row">
+        <button type="button" class="btn btn-light" id="addRuleBtn" onclick="addRule()">+ 添加规则</button>
+        <button type="button" class="btn btn-primary" onclick="saveRules()">保存</button>
+      </div>
+      <div class="msg" id="ruleMsg" role="status"></div>
     </section>
 
     <section class="card firmware-card">
@@ -425,6 +484,12 @@ let statusBusy = false;
 let lastEvents = '';
 let offPendingDeadline = 0;
 let offPendingTimer = null;
+let lastStatus = null;
+let fnKnownState = null;
+const pendingSwitch = {
+  power: null,
+  fn: null
+};
 let overrideState = {
   schedule_paused: false,
   skip_next_off: false,
@@ -451,6 +516,37 @@ function formatDuration(seconds) {
   if (hours > 0) return hours + ' 小时 ' + minutes + ' 分';
   if (minutes > 0) return minutes + ' 分钟';
   return '不到 1 分钟';
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (total < 60) {
+    return total + ' 秒';
+  }
+  return formatDuration(total);
+}
+
+function linkStateText(enabled, connected) {
+  if (typeof enabled !== 'boolean') {
+    return '—';
+  }
+  if (!enabled) {
+    return '未启用';
+  }
+  return connected ? '已连接' : '未连接';
+}
+
+function renderLink(textId, dotId, enabled, connected) {
+  setText(textId, linkStateText(enabled, connected));
+  const dot = $(dotId);
+  if (!dot) {
+    return;
+  }
+  let cls = 'dot';
+  if (enabled === true) {
+    cls += connected ? ' ok' : ' bad';
+  }
+  dot.className = cls;
 }
 
 function formatFutureTime(seconds) {
@@ -574,6 +670,89 @@ function actionText(a) {
   return '空闲';
 }
 
+function fnStateFromEvents(events) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const msg = events[i].msg || '';
+    if (msg.indexOf('FN Connect 开启成功') !== -1) {
+      return 'on';
+    }
+    if (msg.indexOf('FN Connect 关闭成功') !== -1) {
+      return 'off';
+    }
+  }
+  return null;
+}
+
+function applyPendingSwitch(kind, serverState) {
+  const pending = pendingSwitch[kind];
+  if (!pending) {
+    return null;
+  }
+  if (serverState === pending.value || Date.now() > pending.until) {
+    pendingSwitch[kind] = null;
+    return null;
+  }
+  return pending.value;
+}
+
+function renderSwitch(id, state, disabled) {
+  const el = $(id);
+  if (!el) {
+    return;
+  }
+  const value = state === 'on' || state === 'off' ? state : 'unknown';
+  el.dataset.state = value;
+  el.classList.toggle('is-busy', !!disabled);
+  const opts = el.querySelectorAll('.slide-opt');
+  Array.prototype.forEach.call(opts, (btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.value === value ? 'true' : 'false');
+    btn.disabled = !!disabled;
+  });
+}
+
+function renderControls(d) {
+  const action = d.action || 'idle';
+  const manualOff = !!d.manual_off_pending;
+  const busy = action !== 'idle' || manualOff;
+
+  let powerState;
+  if (action === 'wait_on') {
+    powerState = 'on';
+  } else if (action === 'wait_off' || action === 'off_pending' || manualOff) {
+    powerState = 'off';
+  } else {
+    powerState = d.nas_online ? 'on' : 'off';
+  }
+  const powerPending = applyPendingSwitch('power', powerState);
+  if (powerPending) {
+    powerState = powerPending;
+  }
+
+  let fnState;
+  if (action === 'fn_on' || action === 'fn_wait_on') {
+    fnState = 'on';
+  } else if (action === 'fn_off') {
+    fnState = 'off';
+  } else if (!d.nas_online) {
+    fnState = 'off';
+  } else if (typeof d.fn_connect === 'boolean') {
+    fnState = d.fn_connect ? 'on' : 'off';
+  } else {
+    const fromEvents = fnStateFromEvents(d.events || []);
+    if (fromEvents !== null) {
+      fnKnownState = fromEvents;
+    }
+    fnState = fnKnownState;
+  }
+  const fnPending = applyPendingSwitch('fn', fnState);
+  if (fnPending) {
+    fnState = fnPending;
+  }
+
+  renderSwitch('powerSwitch', powerState, busy || powerPending !== null);
+  renderSwitch('fnSwitch', fnState, busy || fnPending !== null);
+}
+
 function renderOffPending(d) {
   const panel = $('offPending');
   if (!panel) return;
@@ -659,8 +838,12 @@ function renderOverrideControls(d) {
 }
 
 function renderStatus(d) {
+  lastStatus = d;
   setText('stTime', d.time || '—');
   setText('stWifi', d.wifi_connected ? (d.ip + ' · ' + d.rssi + ' dBm') : '—');
+  setText('stUptime', Number.isFinite(d.uptime_s) ? formatUptime(d.uptime_s) : '—');
+  renderLink('stMqtt', 'mqttDot', d.mqtt_enabled, d.mqtt_connected);
+  renderLink('stBemfa', 'bemfaDot', d.bemfa_enabled, d.bemfa_connected);
 
   const online = !!d.nas_online;
   setText('stNas', online ? '在线' : '离线');
@@ -675,11 +858,13 @@ function renderStatus(d) {
   renderOffPending(d);
   renderNextAction(d);
   renderOverrideControls(d);
+  renderControls(d);
 
   const fw = [];
   if (d.fw_version) fw.push(d.fw_version);
   if (d.partition) fw.push(d.partition);
-  setText('fwMeta', fw.length ? fw.join(' · ') : '—');
+  const fwText = fw.length ? fw.join(' · ') : '—';
+  setText('fwMeta', fwText);
 
   const events = d.events || [];
   const sig = JSON.stringify(events);
@@ -1076,9 +1261,18 @@ function askConfirm(title, text, okText, danger) {
   });
 }
 
-async function manual(action) {
+async function requestPower(action) {
+  const control = $('powerSwitch');
+  if (!control || control.dataset.state === action) {
+    return;
+  }
   if (action === 'off' && !(await askConfirm('关闭 NAS', '将进入关机倒计时，期间可在状态卡取消，确定继续？', '关机', true))) {
     return;
+  }
+  const pending = { value: action, until: Date.now() + 12000 };
+  pendingSwitch.power = pending;
+  if (lastStatus) {
+    renderControls(lastStatus);
   }
   try {
     await api('/api/power', {
@@ -1089,8 +1283,15 @@ async function manual(action) {
     setMsg('stMsg', action === 'on' ? '开机中' : '已进入关机倒计时', 'good');
     updateStatus();
   } catch (e) {
+    if (pendingSwitch.power === pending) {
+      pendingSwitch.power = null;
+    }
+    if (lastStatus) {
+      renderControls(lastStatus);
+    }
     if (e.message !== 'unauthorized') {
       setMsg('stMsg', e.message, 'bad');
+      updateStatus();
     }
   }
 }
@@ -1111,7 +1312,16 @@ async function cancelManualOff() {
   }
 }
 
-async function fnconnect(action) {
+async function requestFn(action) {
+  const control = $('fnSwitch');
+  if (!control || control.dataset.state === action) {
+    return;
+  }
+  const pending = { value: action, until: Date.now() + 12000 };
+  pendingSwitch.fn = pending;
+  if (lastStatus) {
+    renderControls(lastStatus);
+  }
   try {
     await api('/api/fnconnect', {
       method: 'POST',
@@ -1121,8 +1331,15 @@ async function fnconnect(action) {
     setMsg('stMsg', action === 'on' ? '正在开启 FN Connect' : '正在关闭 FN Connect', 'good');
     updateStatus();
   } catch (e) {
+    if (pendingSwitch.fn === pending) {
+      pendingSwitch.fn = null;
+    }
+    if (lastStatus) {
+      renderControls(lastStatus);
+    }
     if (e.message !== 'unauthorized') {
       setMsg('stMsg', e.message, 'bad');
+      updateStatus();
     }
   }
 }

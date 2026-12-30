@@ -9,7 +9,7 @@
 - **米家 / 小爱同学（可选）**：通过巴法云把 NAS 开关机、FN Connect 变成米家开关，支持小爱语音控制
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
 - **临时调整与下次动作预告**：不改已保存的日程，临时跳过下一次关机、保持开机 1/4/8 小时或暂停日程；首页显示下次动作和倒计时
-- **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
+- **局域网 Web 管理页**：状态、电源/FN Connect 滑动开关、临时调整、定时任务、OTA、事件记录（中文日志），显示 MQTT 与巴法云连接状态
 - **mDNS**：可通过 `http://fnos-nas-ctl.local/` 访问管理页
 - **HTTP API**：供脚本或其他系统调用
 
@@ -212,8 +212,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 - `/dev/ttyACM0` 替换为你的串口设备；Windows 下通常是 `COMx`
 - 串口日志走 ESP32-C3 的 USB Serial/JTAG，波特率设置不生效
 - 首次烧录会写入双 OTA 分区表。若板子之前运行的是旧版单分区布局，先执行一次 `idf.py -p <PORT> erase-flash` 再烧录（会清空 NVS 和旧规则）
-- 当前默认开启 Flash Encryption（Development 模式，未启用 Secure Boot），并由 ESP-IDF 自动启用 NVS 加密。首次启动会烧写 eFuse 并原地加密 Flash，请保持供电；迁移时建议先执行 `idf.py -p <PORT> erase-flash`，旧 NVS 定时规则需要重新配置
-- 设备完成首次加密后，USB 串口升级需改用 `idf.py -p <PORT> encrypted-flash`（只更新应用可用 `encrypted-app-flash`）；日常升级继续使用网页 OTA，无需处理加密
+- 仓库默认不启用 Flash 加密和 NVS 加密，本地开发/自用不会烧写 eFuse；因此 `secrets.h` 中的 Wi-Fi 密码、Web Token 和固件内嵌的 SSH 私钥会以明文保存在 Flash 中。需要加密时按下方“启用 Flash 加密（可选）”配置
 - 也可以使用辅助脚本：`setup/build-firmware.sh`、`setup/flash-firmware.sh`，脚本默认使用 `$IDF_PATH` 或 `$HOME/esp/esp-idf`
 
 如果烧录后串口只输出 `waiting for download`，短按板子上的 **RESET/EN** 键或重新插拔 USB。
@@ -226,7 +225,23 @@ idf.py -p /dev/ttyACM0 flash monitor
 4. 首次打开会要求输入 **访问令牌**，即 `secrets.h` 里的 `WEB_TOKEN`（仅保存在当前浏览器 `localStorage`）
 5. 建议在路由器里给 ESP32 设置 DHCP 固定 IP，方便长期访问
 
-页面可以查看 NAS 状态、手动开关机、开启/关闭 FN Connect、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
+页面可以查看 NAS 状态，通过滑动开关控制开关机和 FN Connect，设置临时调整、编辑定时任务、上传固件 OTA，以及查看最近事件记录；顶部显示 MQTT 与巴法云连接状态。
+
+## 启用 Flash 加密（可选）
+
+仓库默认关闭 Flash 加密，以免首次启动烧写 eFuse。如果准备在设备端加密 Flash，请在确认后按以下步骤开启（eFuse 写入不可逆）：
+
+1. 在 `firmware/sdkconfig.defaults` 中添加：
+
+   ```c
+   CONFIG_SECURE_FLASH_ENC_ENABLED=y
+   ```
+
+   ESP-IDF 会同时启用 NVS 加密；`firmware/partitions.csv` 已预留 `nvs_keys` 分区。
+2. 删除本地已有的 `firmware/sdkconfig`（或使用新的 build 目录），重新执行 `idf.py set-target esp32c3` 让配置重新生成。
+3. 先执行 `idf.py -p <PORT> erase-flash`，再执行 `idf.py -p <PORT> flash`。首次启动会烧写 eFuse 并原地加密 Flash，请保持供电；原 NVS 中的定时规则和临时设置会被清空。
+4. 完成首次加密后，USB 升级需改用 `idf.py -p <PORT> encrypted-flash`（只更新应用可用 `encrypted-app-flash`）；网页 OTA 不受影响。
+5. 该配置为 Development 模式，未启用 Secure Boot；不要把它当成防止物理刷写的完整安全方案。
 
 ## 后续升级（OTA）
 
@@ -248,7 +263,7 @@ X-Auth-Token: <WEB_TOKEN>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、下次动作、临时调整状态、最近事件 |
+| GET | `/api/status` | 设备状态、NAS 状态、MQTT/巴法云连接状态、主机时间、空闲堆、构建信息、下次动作、临时调整状态、最近事件 |
 | GET | `/api/schedule` | 读取定时规则 |
 | POST | `/api/schedule` | 保存新规则（从下一个规则触发时刻生效） |
 | POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}`、`{"action":"off"}` 或 `{"action":"cancel_off"}` |
@@ -258,6 +273,8 @@ X-Auth-Token: <WEB_TOKEN>
 | POST | `/api/reboot` | 重启 ESP32 |
 
 规则 JSON 中 `days` 是位图：bit0=周日、bit1=周一……bit6=周六，`127` 表示每天。
+
+设备状态中的 `mqtt_enabled`/`mqtt_connected` 和 `bemfa_enabled`/`bemfa_connected` 分别表示对应的远程桥是否已配置和是否已连接。
 
 ```json
 {
@@ -285,7 +302,7 @@ curl -X POST http://<ESP32_IP>/api/power \
 
 首页的“下次动作”按已保存的规则计算下一次开关机并显示倒计时；若有临时调整，会提示“将跳过”或“保持开机中，本次不执行”，日程暂停时显示“日程已暂停”。
 
-“定时任务”卡片底部的“临时调整”设置保存在 NVS，重启/OTA 后仍有效：
+“临时调整”卡片中的设置保存在 NVS，重启/OTA 后仍有效：
 
 - **跳过下次关机**：只跳过一次下一次定时关机，用后自动清除。例如每天 23:00 关机，22:00 设置后，当天 23:00 不关机，之后按原规则执行。
 - **保持开机 1 / 4 / 8 小时**：期间不执行定时关机，但不会主动开机；到期后按当前日程重新校准，如果当时日程期望关机，会立即执行关机。期间可以重新选择时长或点“取消保持”。
@@ -436,7 +453,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 
 - **不要提交** `firmware/main/secrets.h`、`firmware/main/esp32_nas_rsa*`、`hostkeys.txt` 或任何包含真实 IP/MAC/令牌的文件；仓库 `.gitignore` 已覆盖它们
 - 仓库通过 `.gitignore` 排除了本地配置、私钥、主机密钥、个人笔记和构建产物；发布或分享时请使用 `git push`，不要直接打包上传整个本地目录
-- 设备端默认开启 Flash Encryption（XTS-AES-128）和 NVS 加密：固件、应用及 NVS 中的数据（包括 Wi-Fi 凭据）在 Flash 内以密文存储。当前为 Development 模式且未启用 Secure Boot，UART 仍可刷入明文固件，无法防止物理刷写/篡改
+- 仓库默认关闭 Flash Encryption 和 NVS 加密（不会烧写 eFuse）：Wi-Fi 密码、Web 访问令牌、SSH 私钥和 NVS 数据在 Flash 中以明文保存，拿到设备或固件即可读取。如需设备端加密，可按“启用 Flash 加密（可选）”开启；该模式为 Development 且未启用 Secure Boot，不能防止物理刷写/篡改
 - `secrets.h` 中的 Wi-Fi 密码、Web 访问令牌会编译进固件，SSH 私钥也内嵌在镜像中；构建产物 `.bin`、`build/` 目录和串口日志仍是明文，请妥善保管，不要分享或提交
 - Web/API 是局域网内的明文 HTTP，没有 HTTPS；不要直接做端口映射暴露到公网。需要外网访问时请走 VPN
 - `WEB_TOKEN` 是唯一访问控制，请使用足够长的随机值；泄露后更换并重新编译/OTA

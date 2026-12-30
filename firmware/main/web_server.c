@@ -21,6 +21,7 @@
 #include "app_config.h"
 #include "bemfa_bridge.h"
 #include "event_log.h"
+#include "mqtt_bridge.h"
 #include "nas_ctl.h"
 #include "time_sync.h"
 #include "wifi_mgr.h"
@@ -217,6 +218,8 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "rssi", wifi_mgr_get_rssi());
     cJSON_AddBoolToObject(root, "bemfa_enabled", bemfa_bridge_is_enabled());
     cJSON_AddBoolToObject(root, "bemfa_connected", bemfa_bridge_is_connected());
+    cJSON_AddBoolToObject(root, "mqtt_enabled", mqtt_bridge_is_enabled());
+    cJSON_AddBoolToObject(root, "mqtt_connected", mqtt_bridge_is_connected());
     cJSON_AddBoolToObject(root, "nas_online", nas_ctl_is_online());
     cJSON_AddStringToObject(root, "desired",
                             !desired_valid ? "unknown" : (desired ? "on" : "off"));
