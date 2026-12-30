@@ -219,6 +219,12 @@ static esp_err_t status_get_handler(httpd_req_t *req)
                             !desired_valid ? "unknown" : (desired ? "on" : "off"));
     cJSON_AddStringToObject(root, "action", nas_ctl_action_str());
 
+    int64_t manual_off_remaining = 0;
+    bool manual_off_pending = nas_ctl_manual_off_pending(&manual_off_remaining);
+    cJSON_AddBoolToObject(root, "manual_off_pending", manual_off_pending);
+    cJSON_AddNumberToObject(root, "manual_off_remaining_s",
+                            (double)manual_off_remaining);
+
     nas_override_state_t ov;
     nas_ctl_get_overrides(&ov);
     cJSON *ov_json = cJSON_AddObjectToObject(root, "overrides");
@@ -377,16 +383,32 @@ static esp_err_t power_post_handler(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "invalid json");
     }
     cJSON *action = cJSON_GetObjectItemCaseSensitive(root, "action");
-    bool on;
+    bool on = false;
+    bool cancel_off = false;
     if (cJSON_IsString(action) && strcmp(action->valuestring, "on") == 0) {
         on = true;
     } else if (cJSON_IsString(action) && strcmp(action->valuestring, "off") == 0) {
         on = false;
+    } else if (cJSON_IsString(action) && strcmp(action->valuestring, "cancel_off") == 0) {
+        cancel_off = true;
     } else {
         cJSON_Delete(root);
-        return send_error(req, "400 Bad Request", "action must be on or off");
+        return send_error(req, "400 Bad Request", "action must be on, off or cancel_off");
     }
     cJSON_Delete(root);
+
+    if (cancel_off) {
+        if (nas_ctl_cancel_manual_off() != ESP_OK) {
+            return send_error(req, "409 Conflict", "no pending manual power-off");
+        }
+        cJSON *resp = cJSON_CreateObject();
+        if (resp == NULL) {
+            return httpd_resp_send_500(req);
+        }
+        cJSON_AddBoolToObject(resp, "ok", true);
+        cJSON_AddStringToObject(resp, "message", "manual power-off cancelled");
+        return send_json(req, resp, NULL);
+    }
 
     if (!wifi_mgr_is_connected()) {
         return send_error(req, "503 Service Unavailable", "wifi disconnected");
@@ -400,7 +422,9 @@ static esp_err_t power_post_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     cJSON_AddBoolToObject(resp, "ok", true);
-    cJSON_AddStringToObject(resp, "message", "manual action queued");
+    cJSON_AddStringToObject(resp, "message",
+                            on ? "manual action queued"
+                               : "manual power-off countdown started");
     return send_json(req, resp, "202 Accepted");
 }
 

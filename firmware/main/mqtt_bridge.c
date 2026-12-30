@@ -62,6 +62,7 @@ typedef enum {
     CMD_RESUME,
     CMD_HOLD_ON,
     CMD_CLEAR_HOLD_ON,
+    CMD_CANCEL_OFF,
 } mqtt_command_t;
 
 static esp_mqtt_client_handle_t s_client;
@@ -141,6 +142,9 @@ static mqtt_command_t parse_action(const char *action)
     }
     if (strcmp(action, "clear_hold_on") == 0) {
         return CMD_CLEAR_HOLD_ON;
+    }
+    if (strcmp(action, "cancel_off") == 0) {
+        return CMD_CANCEL_OFF;
     }
     return CMD_UNKNOWN;
 }
@@ -277,6 +281,10 @@ static void handle_command(char *payload, size_t len)
         err = nas_ctl_set_hold_on_seconds(0);
         immediate = true;
         break;
+    case CMD_CANCEL_OFF:
+        err = nas_ctl_cancel_manual_off();
+        immediate = true;
+        break;
     default:
         err = ESP_ERR_INVALID_ARG;
         break;
@@ -291,7 +299,9 @@ static void handle_command(char *payload, size_t len)
         }
     } else {
         ESP_LOGW(TAG, "command rejected (busy or unavailable): %s", action);
-        queue_result(false, action, "rejected: busy or unavailable");
+        queue_result(false, action,
+                     command == CMD_CANCEL_OFF ? "no pending manual power-off"
+                                               : "rejected: busy or unavailable");
     }
 }
 
@@ -421,6 +431,11 @@ static void publish_status(void)
     cJSON_AddStringToObject(root, "desired",
                             !desired_valid ? "unknown" : (desired ? "on" : "off"));
     cJSON_AddStringToObject(root, "action", nas_ctl_action_str());
+    int64_t manual_off_remaining = 0;
+    bool manual_off_pending = nas_ctl_manual_off_pending(&manual_off_remaining);
+    cJSON_AddBoolToObject(root, "manual_off_pending", manual_off_pending);
+    cJSON_AddNumberToObject(root, "manual_off_remaining_s",
+                            (double)manual_off_remaining);
     cJSON_AddBoolToObject(root, "wifi_connected", wifi_mgr_is_connected());
     cJSON_AddBoolToObject(root, "time_valid", time_sync_is_valid());
     cJSON_AddStringToObject(root, "time", timebuf);

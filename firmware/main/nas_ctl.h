@@ -38,3 +38,5 @@ bool nas_ctl_get_next_action(nas_next_action_t *out);
 esp_err_t nas_ctl_set_skip_next_off(bool enabled);
 esp_err_t nas_ctl_set_schedule_paused(bool paused);
 esp_err_t nas_ctl_set_hold_on_seconds(uint32_t seconds);
+bool nas_ctl_manual_off_pending(int64_t *remaining_s);
+esp_err_t nas_ctl_cancel_manual_off(void);

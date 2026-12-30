@@ -3,12 +3,13 @@
 用一块 ESP32-C3 SuperMini 控制局域网里的 NAS 开关机和 FN Connect：
 
 - **开机**：发送 Wake-on-LAN 魔术包
-- **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令
+- **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令；手动关机先进入 30 秒倒计时，可取消
 - **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect 服务；NAS 关机时会先自动 WOL
 - **MQTT 远程触发**：通过公网或自建 MQTT Broker 远程下发开机、关机、开启/关闭 FN Connect 指令，并回传状态
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
-- **临时覆盖与下次动作预告**：跳过下一次定时关机、保持开机 1/4/8 小时、暂停/恢复日程；首页显示下次动作和倒计时
+- **临时调整与下次动作预告**：不改已保存的日程，临时跳过下一次关机、保持开机 1/4/8 小时或暂停日程；首页显示下次动作和倒计时
 - **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
+- **mDNS**：可通过 `http://fnos-nas-ctl.local/` 访问管理页
 - **HTTP API**：供脚本或其他系统调用
 
 ![网页管理界面](docs/screenshot.png)
@@ -70,7 +71,7 @@
 . "$HOME/esp/esp-idf/export.sh"
 ```
 
-第一次构建时，ESP-IDF 组件管理器会自动下载 `skuodi/libssh2_esp`，需要网络连接。
+第一次构建时，ESP-IDF 组件管理器会自动下载 `skuodi/libssh2_esp` 和 `espressif/mdns`，需要网络连接。
 
 ### 2. 准备 ESP32 → NAS 的 SSH 密钥
 
@@ -212,7 +213,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 1. 设备连接到配置的 2.4 GHz Wi-Fi，DHCP 主机名为 `fnos-nas-ctl`
 2. 在路由器设备列表里找到 ESP32 的 IP，或从串口日志中查找 `网页服务已就绪：http://.../`
-3. 浏览器打开 `http://<ESP32_IP>/`
+3. 浏览器打开 `http://<ESP32_IP>/`，或支持 mDNS 的设备上直接打开 `http://fnos-nas-ctl.local/`
 4. 首次打开会要求输入 **访问令牌**，即 `secrets.h` 里的 `WEB_TOKEN`（仅保存在当前浏览器 `localStorage`）
 5. 建议在路由器里给 ESP32 设置 DHCP 固定 IP，方便长期访问
 
@@ -238,12 +239,12 @@ X-Auth-Token: <WEB_TOKEN>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、下次动作、覆盖状态、最近事件 |
+| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、下次动作、临时调整状态、最近事件 |
 | GET | `/api/schedule` | 读取定时规则 |
 | POST | `/api/schedule` | 保存新规则（从下一个规则触发时刻生效） |
-| POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
+| POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}`、`{"action":"off"}` 或 `{"action":"cancel_off"}` |
 | POST | `/api/fnconnect` | 开启/关闭 FN Connect，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
-| POST | `/api/override` | 设置/取消临时覆盖，见下方说明 |
+| POST | `/api/override` | 设置/取消临时调整，见下方说明 |
 | POST | `/api/ota` | OTA 上传，body 为固件 `.bin` 原始二进制 |
 | POST | `/api/reboot` | 重启 ESP32 |
 
@@ -269,21 +270,25 @@ curl -X POST http://<ESP32_IP>/api/power \
   -d '{"action":"on"}'
 ```
 
-## 临时覆盖与下次动作预告
+手动 `off` 会先进入 30 秒倒计时（`/api/status` 中 `manual_off_pending=true`、`manual_off_remaining_s` 为剩余秒数），期间发送 `{"action":"cancel_off"}` 可以取消；定时任务触发的关机不受倒计时影响。
 
-首页状态卡显示下一次定时动作和倒计时；日程暂停时显示“日程已暂停”。在“定时任务”卡片底部可以快速设置临时覆盖：
+## 临时调整与下次动作预告
 
-- **跳过下次关机**：只跳过一次下一次定时关机，触发后自动清除。
-- **保持开机 1 / 4 / 8 小时**：期间忽略定时关机；到期后按当前日程重新校准，如果当时日程期望关机，会立即执行关机。期间可以重新选择时长或点“取消保持”。
-- **暂停 / 恢复日程**：暂停时不执行自动开关机，手动操作和 MQTT 指令仍然有效；恢复后立即按当前日程校准。
-- 覆盖状态保存在 NVS，重启/OTA 后保留；当前有动作正在执行时无法修改覆盖（API 返回 409）。
+首页的“下次动作”按已保存的规则计算下一次开关机并显示倒计时；若有临时调整，会提示“将跳过”或“保持开机中，本次不执行”，日程暂停时显示“日程已暂停”。
+
+“定时任务”卡片底部的“临时调整”设置保存在 NVS，重启/OTA 后仍有效：
+
+- **跳过下次关机**：只跳过一次下一次定时关机，用后自动清除。例如每天 23:00 关机，22:00 设置后，当天 23:00 不关机，之后按原规则执行。
+- **保持开机 1 / 4 / 8 小时**：期间不执行定时关机，但不会主动开机；到期后按当前日程重新校准，如果当时日程期望关机，会立即执行关机。期间可以重新选择时长或点“取消保持”。
+- **暂停 / 恢复日程**：暂停期间不执行自动开关机，手动操作和 MQTT 指令仍然有效；恢复后立即按当前日程校准。
+- 当前有动作正在执行时不能修改（API 返回 409）。
 
 `POST /api/override` 的 body 支持：
 
 | action | 参数 | 说明 |
 |---|---|---|
 | `skip_next_off` / `clear_skip_next_off` | — | 设置/取消跳过下一次定时关机 |
-| `hold_on` | `hours`: 1–168 | 保持开机指定小时数 |
+| `hold_on` | `hours`: 1–168 | 保持开机指定小时数（只阻止定时关机，不会主动开机） |
 | `clear_hold_on` | — | 取消保持开机 |
 | `pause` / `resume` | — | 暂停/恢复自动日程 |
 
@@ -317,11 +322,12 @@ curl -X POST http://<ESP32_IP>/api/override \
 | action | 说明 |
 |---|---|
 | `on` | 开机（WOL） |
-| `off` | 关机（SSH） |
+| `off` | 手动关机（先进入 30 秒倒计时） |
+| `cancel_off` | 取消尚未执行的关机倒计时 |
 | `fnconnect_on` | 开启 FN Connect；NAS 离线时先 WOL，再通过 `espfn` 账号执行 |
 | `fnconnect_off` | 关闭 FN Connect |
 | `skip_next_off` / `clear_skip_next_off` | 设置/取消跳过下一次定时关机 |
-| `hold_on` | 保持开机；JSON 需带 `"hours": 1..168`，纯文本写成 `hold_on:4 <token>` |
+| `hold_on` | 保持开机（只阻止定时关机）；JSON 需带 `"hours": 1..168`，纯文本写成 `hold_on:4 <token>` |
 | `clear_hold_on` | 取消保持开机 |
 | `pause` / `resume` | 暂停/恢复自动日程 |
 | `status` | 立即发布一次状态 |
@@ -345,7 +351,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 {"ok": true, "action": "fnconnect_on", "message": "queued"}
 ```
 
-`<prefix>/status` 包含 `bridge`、`nas_online`、`desired`、`action`、`wifi_connected`、`time_valid`、`time`、`uptime_s`、`fw_version`、`overrides`、`next_action`、`last_event_time`、`last_event` 等字段；动作是异步执行的，可结合 `action` 和 `last_event` 判断 FN Connect 开启成功、失败或超时。设备掉线时，Broker 会把状态主题更新为 `{"bridge":"offline"}`。
+`<prefix>/status` 包含 `bridge`、`nas_online`、`desired`、`action`、`manual_off_pending`、`manual_off_remaining_s`、`wifi_connected`、`time_valid`、`time`、`uptime_s`、`fw_version`、`overrides`、`next_action`、`last_event_time`、`last_event` 等字段；动作是异步执行的，可结合 `action` 和 `last_event` 判断 FN Connect 开启成功、失败或超时。设备掉线时，Broker 会把状态主题更新为 `{"bridge":"offline"}`。
 
 > 如临时使用公共测试 Broker（例如 `mqtts://broker.emqx.io:8883`），请配合随机主题前缀和随机指令令牌，仅用于快速验证；长期使用建议换成自建或受 ACL 保护的 Broker。
 
@@ -356,8 +362,9 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - 关机：SSH 公钥认证后执行 NAS 上的受限命令；5 分钟未离线则重试，不会强制断电
 - FN Connect：NAS 离线时先按开机流程 WOL，上线后通过 `espfn` 账号执行 `fnconnect-on/off`；SSH 失败每 60 秒重试，5 分钟未成功则超时
 - MQTT：断线自动重连；指令必须携带 `MQTT_CMD_TOKEN` 且不会执行 retained 指令；状态主题 retained 发布，指令受理结果发布到 `result`
-- 临时覆盖：跳过下次关机只消费一次；保持开机到期后按日程校准；暂停期间跳过自动日程，恢复后立即校准；覆盖保存在 NVS
-- 手动操作立即执行但不修改时间表；下一次规则触发后会重新按时间表校准
+- 临时调整：不改动已保存的日程；跳过下次关机只生效一次；保持开机期间跳过定时关机，到期后按日程校准；暂停期间跳过自动日程，恢复后立即校准；状态保存在 NVS
+- 手动关机（网页/API/MQTT 的 `off`）先倒计时 30 秒（`NAS_MANUAL_OFF_DELAY_MS` 可调），期间可通过网页或 `cancel_off` 取消；定时任务关机立即执行
+- 手动操作不修改时间表；下一次规则触发后会重新按时间表校准
 - 保存时间表后，新规则从下一个规则时刻开始执行，不会立即改变 NAS 状态
 - 上电联网并对时成功后，会按当前规则校准一次 NAS 状态
 - NTP 默认 `ntp.aliyun.com`、`ntp.tencent.com`、`pool.ntp.org`，时区 `CST-8`，可在 `app_config.h` 修改
@@ -380,6 +387,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 ## 常见问题
 
 - **开机后网页打不开**：确认设备已连接 2.4 GHz Wi-Fi；用串口日志或路由器客户端列表查看设备 IP
+- **`.local` 地址打不开**：确认系统支持 mDNS（Windows/Android/iOS/macOS 通常支持，部分 Windows 环境需要 Bonjour）；也可直接用 IP 访问
 - **SSH 主机密钥校验失败**：重新执行 `ssh-keyscan` 和 `setup/hostkeys-to-c.py`，更新 `secrets.h` 中对应的 `NAS_HOSTKEY_SHA256_*`
 - **公钥认证失败**：确认 `firmware/main/esp32_nas_rsa.pub` 已写入 NAS 的 `authorized_keys`，且 `secrets.h` 的 `NAS_SSH_USER` 与 NAS 用户一致
 - **FN Connect 操作失败**：确认已用新版 `nas-setup-espctl.sh` 创建 `espfn` 账号并完成正式模式安装；在 NAS 上执行 `systemctl list-unit-files | grep -iE 'fn|trim'` 确认服务名，必要时在 `/etc/espfn-ctl.conf` 设置 `FNCONNECT_UNIT=`

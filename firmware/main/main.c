@@ -12,6 +12,7 @@
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 
 #include "app_config.h"
@@ -73,6 +74,26 @@ static void mark_ota_image_valid_if_pending(void)
     }
 }
 
+static esp_err_t start_mdns(void)
+{
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = mdns_hostname_set(DEVICE_HOSTNAME);
+    if (err == ESP_OK) {
+        err = mdns_instance_name_set(DEVICE_HOSTNAME);
+    }
+    if (err == ESP_OK) {
+        err = mdns_service_add(DEVICE_HOSTNAME, "_http", "_tcp",
+                               WEB_SERVER_PORT, NULL, 0);
+    }
+    if (err != ESP_OK) {
+        mdns_free();
+    }
+    return err;
+}
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -96,8 +117,10 @@ void app_main(void)
 
     bool web_started = false;
     bool mqtt_started = false;
+    bool mdns_started = false;
     bool ota_valid_checked = false;
     int64_t next_led_ms = 0;
+    int64_t next_mdns_retry_ms = 0;
     while (1) {
         wifi_mgr_tick();
         if (wifi_mgr_is_connected()) {
@@ -112,6 +135,20 @@ void app_main(void)
             if (!mqtt_started) {
                 if (mqtt_bridge_start() == ESP_OK) {
                     mqtt_started = true;
+                }
+            }
+            if (!mdns_started && web_started) {
+                int64_t mdns_now = esp_timer_get_time() / 1000;
+                if (mdns_now >= next_mdns_retry_ms) {
+                    esp_err_t mdns_err = start_mdns();
+                    if (mdns_err == ESP_OK) {
+                        mdns_started = true;
+                        ESP_LOGI(TAG, "mDNS ready at http://%s.local/", DEVICE_HOSTNAME);
+                        event_log_add("mDNS 已就绪：http://%s.local/", DEVICE_HOSTNAME);
+                    } else {
+                        ESP_LOGW(TAG, "mDNS start failed: %s", esp_err_to_name(mdns_err));
+                        next_mdns_retry_ms = mdns_now + 10000;
+                    }
                 }
             }
             if (!ota_valid_checked && time_sync_is_valid()) {

@@ -65,6 +65,7 @@ typedef enum {
     ACTION_IDLE = 0,
     ACTION_WAIT_ON,
     ACTION_WAIT_OFF,
+    ACTION_OFF_DELAY,
     ACTION_FN_WAIT_ON,
     ACTION_FN_RUN,
 } action_state_t;
@@ -512,6 +513,40 @@ esp_err_t nas_ctl_set_hold_on_seconds(uint32_t seconds)
     return ESP_OK;
 }
 
+bool nas_ctl_manual_off_pending(int64_t *remaining_s)
+{
+    bool pending = (s_action == ACTION_OFF_DELAY);
+    int64_t remaining = 0;
+    if (pending) {
+        int64_t left_ms = s_action_deadline_ms - now_ms();
+        if (left_ms < 0) {
+            left_ms = 0;
+        }
+        remaining = (left_ms + 999) / 1000;
+    }
+    if (remaining_s != NULL) {
+        *remaining_s = remaining;
+    }
+    return pending;
+}
+
+esp_err_t nas_ctl_cancel_manual_off(void)
+{
+    bool cancelled = false;
+    taskENTER_CRITICAL(&s_state_lock);
+    if (s_action == ACTION_OFF_DELAY) {
+        s_action = ACTION_IDLE;
+        cancelled = true;
+    }
+    taskEXIT_CRITICAL(&s_state_lock);
+    if (!cancelled) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    ESP_LOGI(TAG, "Manual power-off cancelled");
+    event_log_add("已取消手动关机");
+    return ESP_OK;
+}
+
 /* ---------------- TCP helpers ---------------- */
 
 /* Connect with a bounded timeout; returns a blocking socket or -1. */
@@ -948,6 +983,26 @@ static void start_action(bool want_on)
     }
 }
 
+static void start_manual_power_off(void)
+{
+    bool actual_online = probe_online_now();
+    if (!actual_online) {
+        s_action = ACTION_IDLE;
+        ESP_LOGI(TAG, "Manual power-OFF requested while NAS is offline");
+        event_log_add("目标已是关机（NAS 离线）");
+        return;
+    }
+
+    s_action = ACTION_OFF_DELAY;
+    s_action_deadline_ms = now_ms() + NAS_MANUAL_OFF_DELAY_MS;
+    s_action_attempts = 0;
+    s_next_attempt_ms = 0;
+    ESP_LOGI(TAG, "Manual power-off countdown started (%d s)",
+             (int)(NAS_MANUAL_OFF_DELAY_MS / 1000));
+    event_log_add("手动关机倒计时开始（%u 秒，可取消）",
+                  (unsigned)(NAS_MANUAL_OFF_DELAY_MS / 1000));
+}
+
 static void start_fnconnect(bool enable)
 {
     /* Called only while Wi-Fi is connected, so this probe is meaningful. */
@@ -987,6 +1042,16 @@ static void start_fnconnect(bool enable)
 static void action_tick(int64_t now)
 {
     if (s_action == ACTION_IDLE) {
+        return;
+    }
+    if (s_action == ACTION_OFF_DELAY) {
+        if (now < s_action_deadline_ms) {
+            return;
+        }
+        ESP_LOGI(TAG, "Manual power-off countdown elapsed");
+        event_log_add("手动关机倒计时结束");
+        s_action = ACTION_IDLE;
+        start_action(false);
         return;
     }
     if (now >= s_action_deadline_ms) {
@@ -1154,7 +1219,7 @@ void nas_ctl_tick(void)
                 break;
             case MANUAL_POWER_OFF:
                 event_log_add("收到手动关机请求");
-                start_action(false);
+                start_manual_power_off();
                 break;
             case MANUAL_FN_ON:
                 event_log_add("收到开启 FN Connect 请求");
@@ -1320,6 +1385,8 @@ const char *nas_ctl_action_str(void)
         return "wait_on";
     case ACTION_WAIT_OFF:
         return "wait_off";
+    case ACTION_OFF_DELAY:
+        return "off_pending";
     case ACTION_FN_WAIT_ON:
         return "fn_wait_on";
     case ACTION_FN_RUN:

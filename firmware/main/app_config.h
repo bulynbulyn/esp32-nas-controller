@@ -28,7 +28,7 @@
 
 /* ---------------- device / web ---------------- */
 #define DEVICE_HOSTNAME          "fnos-nas-ctl"
-#define FW_VERSION               "0.4.0"
+#define FW_VERSION               "0.5.0"
 #define WEB_SERVER_PORT          80
 #define WEB_SCHEDULE_BODY_MAX    4096
 #define NAS_MAX_RULES            16
@@ -116,6 +116,7 @@ typedef struct {
 #define NAS_ACTION_ON_TIMEOUT_MS     (10 * 60 * 1000)
 #define NAS_ACTION_OFF_TIMEOUT_MS    (5 * 60 * 1000)
 #define NAS_FNCONNECT_TIMEOUT_MS     (5 * 60 * 1000)
+#define NAS_MANUAL_OFF_DELAY_MS      (30 * 1000)
 #define NAS_WOL_RETRY_INTERVAL_MS    60000
 #define NAS_SSH_RETRY_INTERVAL_MS    60000
 #define NAS_STATUS_LOG_INTERVAL_MS   (5 * 60 * 1000)
