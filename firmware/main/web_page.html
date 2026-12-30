@@ -174,7 +174,7 @@
   .seg .off input:checked + span { background: var(--orange-soft); }
   .seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .override { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px dashed rgba(23, 20, 12, .18); }
+  .override { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
   .override-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
   .override-head h3 { margin: 0; font-size: .82rem; font-weight: 750; letter-spacing: -.01em; }
   .override-state { font-size: .74rem; color: rgba(23, 20, 12, .68); font-variant-numeric: tabular-nums; }
@@ -310,6 +310,7 @@
         <button type="button" class="btn btn-on" onclick="manual('on')">开机</button>
         <button type="button" class="btn btn-off" onclick="manual('off')">关机</button>
         <button type="button" class="btn btn-dark-ghost" onclick="fnconnect('on')">开启 FN Connect</button>
+        <button type="button" class="btn btn-dark-ghost" onclick="fnconnect('off')">关闭 FN Connect</button>
         <button type="button" class="btn btn-dark-ghost" onclick="rebootDevice()">重启设备</button>
       </div>
       <div class="off-pending hidden" id="offPending" role="status">

@@ -226,7 +226,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 4. 首次打开会要求输入 **访问令牌**，即 `secrets.h` 里的 `WEB_TOKEN`（仅保存在当前浏览器 `localStorage`）
 5. 建议在路由器里给 ESP32 设置 DHCP 固定 IP，方便长期访问
 
-页面可以查看 NAS 状态、手动开关机、开启 FN Connect、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
+页面可以查看 NAS 状态、手动开关机、开启/关闭 FN Connect、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
 
 ## 后续升级（OTA）
 
