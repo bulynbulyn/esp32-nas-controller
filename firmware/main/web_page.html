@@ -113,6 +113,9 @@
   .chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 999px; background: rgba(255, 255, 255, .06); font-size: .72rem; color: rgba(255, 255, 255, .55); white-space: nowrap; }
   .chip b { font-weight: 650; color: #fff; }
   .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .next-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-top: 10px; font-size: .74rem; color: rgba(255, 255, 255, .55); }
+  .next-action b { color: #fff; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .next-action .note { color: #ffd27a; }
 
   .metrics-card { grid-column: span 8; padding: 14px; }
   .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; height: 100%; }
@@ -169,6 +172,13 @@
   .seg .off input:checked + span { background: var(--orange-soft); }
   .seg input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .override { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px dashed rgba(23, 20, 12, .18); }
+  .override-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+  .override-head h3 { margin: 0; font-size: .82rem; font-weight: 750; letter-spacing: -.01em; }
+  .override-state { font-size: .74rem; color: rgba(23, 20, 12, .68); font-variant-numeric: tabular-nums; }
+  .override-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .override-actions .btn { min-height: 32px; padding: 6px 11px; font-size: .76rem; background: rgba(255, 255, 255, .62); }
+  .override-actions .btn:hover { background: #fff; }
 
   .firmware-card { grid-column: span 5; display: flex; flex-direction: column; gap: 14px; }
   .fw-info { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
@@ -292,6 +302,7 @@
           <span class="chip">计划 <b id="stDesired">—</b></span>
           <span class="chip">动作 <b id="stAction">—</b></span>
         </div>
+        <div class="next-action"><span>下次动作</span><b id="stNext">—</b><span class="note" id="stNextNote"></span></div>
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-on" onclick="manual('on')">开机</button>
@@ -333,6 +344,21 @@
         <button type="button" class="btn btn-primary" onclick="saveRules()">保存</button>
       </div>
       <div class="msg" id="ruleMsg" role="status"></div>
+      <div class="override">
+        <div class="override-head">
+          <h3>临时覆盖</h3>
+          <span class="override-state" id="overrideState">无生效覆盖</span>
+        </div>
+        <div class="override-actions" role="group" aria-label="临时覆盖">
+          <button type="button" class="btn btn-light" id="skipBtn" onclick="toggleSkip()">跳过下次关机</button>
+          <button type="button" class="btn btn-light" id="hold1Btn" onclick="holdOn(1)">保持开机 1 小时</button>
+          <button type="button" class="btn btn-light" id="hold4Btn" onclick="holdOn(4)">保持开机 4 小时</button>
+          <button type="button" class="btn btn-light" id="hold8Btn" onclick="holdOn(8)">保持开机 8 小时</button>
+          <button type="button" class="btn btn-light" id="pauseBtn" onclick="togglePause()">暂停日程</button>
+          <button type="button" class="btn btn-light hidden" id="clearHoldBtn" onclick="holdOn(0)">取消保持</button>
+        </div>
+        <div class="msg" id="overrideMsg" role="status"></div>
+      </div>
     </section>
 
     <section class="card firmware-card">
@@ -390,6 +416,12 @@ let rulesModel = [];
 let pollTimer = null;
 let statusBusy = false;
 let lastEvents = '';
+let overrideState = {
+  schedule_paused: false,
+  skip_next_off: false,
+  hold_on_active: false,
+  hold_on_remaining_s: 0
+};
 
 try {
   token = localStorage.getItem(TOKEN_KEY) || '';
@@ -399,6 +431,30 @@ try {
 
 function pad2(n) {
   return String(n).padStart(2, '0');
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days > 0) return days + ' 天 ' + hours + ' 小时';
+  if (hours > 0) return hours + ' 小时 ' + minutes + ' 分';
+  if (minutes > 0) return minutes + ' 分钟';
+  return '不到 1 分钟';
+}
+
+function formatFutureTime(seconds) {
+  const at = new Date(Date.now() + Math.max(0, Number(seconds) || 0) * 1000);
+  const now = new Date();
+  const dayAt = new Date(at.getFullYear(), at.getMonth(), at.getDate());
+  const dayNow = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((dayAt - dayNow) / 86400000);
+  let day;
+  if (diff === 0) day = '今天 ';
+  else if (diff === 1) day = '明天 ';
+  else day = (at.getMonth() + 1) + '月' + at.getDate() + '日 ';
+  return day + pad2(at.getHours()) + ':' + pad2(at.getMinutes());
 }
 
 function setText(id, text) {
@@ -508,6 +564,63 @@ function actionText(a) {
   return '空闲';
 }
 
+function renderNextAction(d) {
+  const ov = d.overrides || {};
+  const note = $('stNextNote');
+  if (ov.schedule_paused) {
+    setText('stNext', '日程已暂停');
+    if (note) note.textContent = '';
+    return;
+  }
+  const na = d.next_action;
+  if (!na) {
+    setText('stNext', d.time_valid ? '未设置规则' : '等待对时');
+    if (note) note.textContent = '';
+    return;
+  }
+  const verb = na.action === 'on' ? '开机' : '关机';
+  setText('stNext', formatFutureTime(na.in_seconds) + ' ' + verb + ' · ' + formatDuration(na.in_seconds) + '后');
+  let noteText = '';
+  if (na.action === 'off' && ov.skip_next_off) noteText = '将跳过';
+  else if (na.action === 'off' && ov.hold_on_active) noteText = '保持开机中';
+  if (note) note.textContent = noteText;
+}
+
+function renderOverrideControls(d) {
+  const ov = d.overrides || {};
+  overrideState = {
+    schedule_paused: !!ov.schedule_paused,
+    skip_next_off: !!ov.skip_next_off,
+    hold_on_active: !!ov.hold_on_active,
+    hold_on_remaining_s: Number(ov.hold_on_remaining_s) || 0
+  };
+
+  const state = [];
+  if (overrideState.schedule_paused) state.push('日程已暂停');
+  if (overrideState.hold_on_active) state.push('保持开机剩余 ' + formatDuration(overrideState.hold_on_remaining_s));
+  if (overrideState.skip_next_off) state.push('跳过下次关机');
+  setText('overrideState', state.length ? state.join(' · ') : '无生效覆盖');
+
+  setText('skipBtn', overrideState.skip_next_off ? '取消跳过' : '跳过下次关机');
+  setText('pauseBtn', overrideState.schedule_paused ? '恢复日程' : '暂停日程');
+  const clearBtn = $('clearHoldBtn');
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !overrideState.hold_on_active);
+  }
+
+  const busy = d.action && d.action !== 'idle';
+  const timeOk = !!d.time_valid;
+  ['skipBtn', 'hold1Btn', 'hold4Btn', 'hold8Btn', 'pauseBtn', 'clearHoldBtn'].forEach((id) => {
+    const btn = $(id);
+    if (!btn) return;
+    let disabled = busy;
+    if (id === 'hold1Btn' || id === 'hold4Btn' || id === 'hold8Btn') {
+      disabled = disabled || !timeOk;
+    }
+    btn.disabled = disabled;
+  });
+}
+
 function renderStatus(d) {
   setText('stTime', d.time || '—');
   setText('stWifi', d.wifi_connected ? (d.ip + ' · ' + d.rssi + ' dBm') : '—');
@@ -522,6 +635,8 @@ function renderStatus(d) {
   setText('stDesired', d.desired === 'on' ? '开机' : (d.desired === 'off' ? '关机' : '—'));
   setText('stAction', actionText(d.action));
   setText('stHeap', Number.isFinite(d.free_heap) ? Math.round(d.free_heap / 1024) + ' KB' : '—');
+  renderNextAction(d);
+  renderOverrideControls(d);
 
   const fw = [];
   if (d.fw_version) fw.push(d.fw_version);
@@ -954,6 +1069,57 @@ async function fnconnect(action) {
   } catch (e) {
     if (e.message !== 'unauthorized') {
       setMsg('stMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function overrideRequest(action, extra) {
+  const payload = Object.assign({ action }, extra || {});
+  await api('/api/override', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+}
+
+async function toggleSkip() {
+  const wasActive = overrideState.skip_next_off;
+  try {
+    await overrideRequest(wasActive ? 'clear_skip_next_off' : 'skip_next_off');
+    setMsg('overrideMsg', wasActive ? '已取消跳过' : '已跳过下一次定时关机', 'good');
+    updateStatus();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('overrideMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function holdOn(hours) {
+  try {
+    if (hours > 0) {
+      await overrideRequest('hold_on', { hours });
+    } else {
+      await overrideRequest('clear_hold_on');
+    }
+    setMsg('overrideMsg', hours > 0 ? ('已保持开机 ' + hours + ' 小时') : '已取消保持开机', 'good');
+    updateStatus();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('overrideMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function togglePause() {
+  const wasPaused = overrideState.schedule_paused;
+  try {
+    await overrideRequest(wasPaused ? 'resume' : 'pause');
+    setMsg('overrideMsg', wasPaused ? '已恢复自动日程' : '已暂停自动日程', 'good');
+    updateStatus();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('overrideMsg', e.message, 'bad');
     }
   }
 }

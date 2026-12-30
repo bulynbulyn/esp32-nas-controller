@@ -7,6 +7,7 @@
 - **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect 服务；NAS 关机时会先自动 WOL
 - **MQTT 远程触发**：通过公网或自建 MQTT Broker 远程下发开机、关机、开启/关闭 FN Connect 指令，并回传状态
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
+- **临时覆盖与下次动作预告**：跳过下一次定时关机、保持开机 1/4/8 小时、暂停/恢复日程；首页显示下次动作和倒计时
 - **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
 - **HTTP API**：供脚本或其他系统调用
 
@@ -237,11 +238,12 @@ X-Auth-Token: <WEB_TOKEN>
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、最近事件 |
+| GET | `/api/status` | 设备状态、NAS 状态、主机时间、空闲堆、构建信息、下次动作、覆盖状态、最近事件 |
 | GET | `/api/schedule` | 读取定时规则 |
 | POST | `/api/schedule` | 保存新规则（从下一个规则触发时刻生效） |
 | POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
 | POST | `/api/fnconnect` | 开启/关闭 FN Connect，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
+| POST | `/api/override` | 设置/取消临时覆盖，见下方说明 |
 | POST | `/api/ota` | OTA 上传，body 为固件 `.bin` 原始二进制 |
 | POST | `/api/reboot` | 重启 ESP32 |
 
@@ -267,6 +269,33 @@ curl -X POST http://<ESP32_IP>/api/power \
   -d '{"action":"on"}'
 ```
 
+## 临时覆盖与下次动作预告
+
+首页状态卡显示下一次定时动作和倒计时；日程暂停时显示“日程已暂停”。在“定时任务”卡片底部可以快速设置临时覆盖：
+
+- **跳过下次关机**：只跳过一次下一次定时关机，触发后自动清除。
+- **保持开机 1 / 4 / 8 小时**：期间忽略定时关机；到期后按当前日程重新校准，如果当时日程期望关机，会立即执行关机。期间可以重新选择时长或点“取消保持”。
+- **暂停 / 恢复日程**：暂停时不执行自动开关机，手动操作和 MQTT 指令仍然有效；恢复后立即按当前日程校准。
+- 覆盖状态保存在 NVS，重启/OTA 后保留；当前有动作正在执行时无法修改覆盖（API 返回 409）。
+
+`POST /api/override` 的 body 支持：
+
+| action | 参数 | 说明 |
+|---|---|---|
+| `skip_next_off` / `clear_skip_next_off` | — | 设置/取消跳过下一次定时关机 |
+| `hold_on` | `hours`: 1–168 | 保持开机指定小时数 |
+| `clear_hold_on` | — | 取消保持开机 |
+| `pause` / `resume` | — | 暂停/恢复自动日程 |
+
+```bash
+curl -X POST http://<ESP32_IP>/api/override \
+  -H 'Content-Type: application/json' \
+  -H 'X-Auth-Token: <WEB_TOKEN>' \
+  -d '{"action":"hold_on","hours":4}'
+```
+
+`/api/status` 新增 `overrides` 和 `next_action` 字段。`next_action` 包含 `action`、`at`、`in_seconds`、`time`；`overrides` 包含 `schedule_paused`、`skip_next_off`、`hold_on_active`、`hold_on_remaining_s`、`hold_on_until`。
+
 ## MQTT 远程触发（可选）
 
 在 `secrets.h` 中配置 `MQTT_BROKER_URI` 等参数后，设备联网会自动连接 Broker 并订阅命令主题：
@@ -291,6 +320,10 @@ curl -X POST http://<ESP32_IP>/api/power \
 | `off` | 关机（SSH） |
 | `fnconnect_on` | 开启 FN Connect；NAS 离线时先 WOL，再通过 `espfn` 账号执行 |
 | `fnconnect_off` | 关闭 FN Connect |
+| `skip_next_off` / `clear_skip_next_off` | 设置/取消跳过下一次定时关机 |
+| `hold_on` | 保持开机；JSON 需带 `"hours": 1..168`，纯文本写成 `hold_on:4 <token>` |
+| `clear_hold_on` | 取消保持开机 |
+| `pause` / `resume` | 暂停/恢复自动日程 |
 | `status` | 立即发布一次状态 |
 
 `power_on` / `nas_on`、`power_off` / `nas_off`、`fnconnect` / `fn_on`、`fn_off` 也可作为别名。
@@ -312,7 +345,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 {"ok": true, "action": "fnconnect_on", "message": "queued"}
 ```
 
-`<prefix>/status` 包含 `bridge`、`nas_online`、`desired`、`action`、`wifi_connected`、`time_valid`、`time`、`uptime_s`、`fw_version`、`last_event_time`、`last_event` 等字段；动作是异步执行的，可结合 `action` 和 `last_event` 判断 FN Connect 开启成功、失败或超时。设备掉线时，Broker 会把状态主题更新为 `{"bridge":"offline"}`。
+`<prefix>/status` 包含 `bridge`、`nas_online`、`desired`、`action`、`wifi_connected`、`time_valid`、`time`、`uptime_s`、`fw_version`、`overrides`、`next_action`、`last_event_time`、`last_event` 等字段；动作是异步执行的，可结合 `action` 和 `last_event` 判断 FN Connect 开启成功、失败或超时。设备掉线时，Broker 会把状态主题更新为 `{"bridge":"offline"}`。
 
 > 如临时使用公共测试 Broker（例如 `mqtts://broker.emqx.io:8883`），请配合随机主题前缀和随机指令令牌，仅用于快速验证；长期使用建议换成自建或受 ACL 保护的 Broker。
 
@@ -323,6 +356,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - 关机：SSH 公钥认证后执行 NAS 上的受限命令；5 分钟未离线则重试，不会强制断电
 - FN Connect：NAS 离线时先按开机流程 WOL，上线后通过 `espfn` 账号执行 `fnconnect-on/off`；SSH 失败每 60 秒重试，5 分钟未成功则超时
 - MQTT：断线自动重连；指令必须携带 `MQTT_CMD_TOKEN` 且不会执行 retained 指令；状态主题 retained 发布，指令受理结果发布到 `result`
+- 临时覆盖：跳过下次关机只消费一次；保持开机到期后按日程校准；暂停期间跳过自动日程，恢复后立即校准；覆盖保存在 NVS
 - 手动操作立即执行但不修改时间表；下一次规则触发后会重新按时间表校准
 - 保存时间表后，新规则从下一个规则时刻开始执行，不会立即改变 NAS 状态
 - 上电联网并对时成功后，会按当前规则校准一次 NAS 状态

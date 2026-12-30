@@ -32,6 +32,11 @@
 #define SCHEDULE_NVS_KEY       "rules"
 #define SCHEDULE_BLOB_MAGIC    0x4E415352u  /* "NASR" */
 #define SCHEDULE_BLOB_VERSION  1
+#define OVERRIDE_NVS_KEY       "overrides"
+#define OVERRIDE_BLOB_MAGIC    0x4E41534Fu  /* "NASO" */
+#define OVERRIDE_BLOB_VERSION  1
+#define OVERRIDE_FLAG_SKIP_NEXT_OFF 0x0001u
+#define OVERRIDE_FLAG_PAUSED        0x0002u
 
 typedef struct {
     uint32_t magic;
@@ -39,6 +44,19 @@ typedef struct {
     uint16_t count;
     nas_schedule_rule_t rules[NAS_MAX_RULES];
 } schedule_blob_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t flags;
+    int64_t hold_on_until;
+} override_blob_t;
+
+typedef struct {
+    bool skip_next_off;
+    bool schedule_paused;
+    int64_t hold_on_until;
+} schedule_override_t;
 
 extern const uint8_t esp32_nas_rsa_start[] asm("_binary_esp32_nas_rsa_start");
 extern const uint8_t esp32_nas_rsa_pub_start[] asm("_binary_esp32_nas_rsa_pub_start");
@@ -85,6 +103,7 @@ static bool s_desired_valid;
 static bool s_desired;
 static int64_t s_next_status_log_ms;
 static bool s_fn_enable;
+static schedule_override_t s_override;
 
 static int64_t now_ms(void)
 {
@@ -168,6 +187,89 @@ static void rules_load_nvs(void)
     }
 }
 
+/* ---------------- persistent schedule overrides ---------------- */
+
+static void override_snapshot(schedule_override_t *out)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    *out = s_override;
+    taskEXIT_CRITICAL(&s_state_lock);
+}
+
+static void override_store_ram(const schedule_override_t *ov)
+{
+    taskENTER_CRITICAL(&s_state_lock);
+    s_override = *ov;
+    taskEXIT_CRITICAL(&s_state_lock);
+}
+
+static esp_err_t override_save_nvs(const schedule_override_t *ov)
+{
+    override_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = OVERRIDE_BLOB_MAGIC;
+    blob.version = OVERRIDE_BLOB_VERSION;
+    if (ov->skip_next_off) {
+        blob.flags |= OVERRIDE_FLAG_SKIP_NEXT_OFF;
+    }
+    if (ov->schedule_paused) {
+        blob.flags |= OVERRIDE_FLAG_PAUSED;
+    }
+    blob.hold_on_until = ov->hold_on_until;
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(SCHEDULE_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_blob(handle, OVERRIDE_NVS_KEY, &blob, sizeof(blob));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+static esp_err_t override_apply(const schedule_override_t *next)
+{
+    esp_err_t err = override_save_nvs(next);
+    if (err != ESP_OK) {
+        return err;
+    }
+    override_store_ram(next);
+    return ESP_OK;
+}
+
+static void overrides_load_nvs(void)
+{
+    schedule_override_t ov;
+    memset(&ov, 0, sizeof(ov));
+
+    nvs_handle_t handle;
+    if (nvs_open(SCHEDULE_NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+        override_blob_t blob;
+        size_t len = sizeof(blob);
+        if (nvs_get_blob(handle, OVERRIDE_NVS_KEY, &blob, &len) == ESP_OK &&
+            len == sizeof(blob) &&
+            blob.magic == OVERRIDE_BLOB_MAGIC &&
+            blob.version == OVERRIDE_BLOB_VERSION) {
+            ov.skip_next_off = (blob.flags & OVERRIDE_FLAG_SKIP_NEXT_OFF) != 0;
+            ov.schedule_paused = (blob.flags & OVERRIDE_FLAG_PAUSED) != 0;
+            ov.hold_on_until = blob.hold_on_until;
+            if (ov.hold_on_until < 0) {
+                ov.hold_on_until = 0;
+            }
+        }
+        nvs_close(handle);
+    }
+    override_store_ram(&ov);
+
+    if (ov.skip_next_off || ov.schedule_paused || ov.hold_on_until > 0) {
+        ESP_LOGI(TAG, "loaded schedule overrides: paused=%d skip=%d hold=%d",
+                 ov.schedule_paused, ov.skip_next_off, ov.hold_on_until > 0);
+    }
+}
+
 /* ---------------- schedule ---------------- */
 
 /*
@@ -232,6 +334,182 @@ static bool schedule_latest_desired(bool *desired_out)
     }
     *desired_out = best_action;
     return true;
+}
+
+bool nas_ctl_get_next_action(nas_next_action_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!time_sync_is_valid()) {
+        return false;
+    }
+
+    time_t now = time(NULL);
+    if (now <= 0) {
+        return false;
+    }
+
+    nas_schedule_rule_t rules[NAS_MAX_RULES];
+    taskENTER_CRITICAL(&s_state_lock);
+    size_t rule_count = s_rule_count;
+    if (rule_count > NAS_MAX_RULES) {
+        rule_count = NAS_MAX_RULES;
+    }
+    memcpy(rules, s_rules, rule_count * sizeof(rules[0]));
+    taskEXIT_CRITICAL(&s_state_lock);
+    if (rule_count == 0) {
+        return false;
+    }
+
+    struct tm tm_now;
+    if (localtime_r(&now, &tm_now) == NULL) {
+        return false;
+    }
+
+    bool found = false;
+    time_t best_time = 0;
+    bool best_action = false;
+    for (size_t i = 0; i < rule_count; i++) {
+        const nas_schedule_rule_t *rule = &rules[i];
+        for (int ahead = 0; ahead <= 7; ahead++) {
+            struct tm cand = tm_now;
+            cand.tm_hour = rule->hour;
+            cand.tm_min = rule->minute;
+            cand.tm_sec = 0;
+            cand.tm_isdst = -1;
+            cand.tm_mday += ahead;
+
+            time_t t = mktime(&cand);
+            if (t == (time_t)-1 || t <= now) {
+                continue;
+            }
+            if ((rule->days & (uint8_t)(1u << cand.tm_wday)) == 0) {
+                continue;
+            }
+            if (!found || t < best_time) {
+                found = true;
+                best_time = t;
+                best_action = (rule->action == NAS_ACTION_ON);
+            }
+        }
+    }
+    if (!found) {
+        return false;
+    }
+
+    out->valid = true;
+    out->power_on = best_action;
+    out->when = (int64_t)best_time;
+    out->in_seconds = (int64_t)(best_time - now);
+    return true;
+}
+
+void nas_ctl_get_overrides(nas_override_state_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+
+    schedule_override_t ov;
+    override_snapshot(&ov);
+    out->skip_next_off = ov.skip_next_off;
+    out->schedule_paused = ov.schedule_paused;
+
+    if (time_sync_is_valid()) {
+        int64_t now = (int64_t)time(NULL);
+        if (ov.hold_on_until > now) {
+            out->hold_on_active = true;
+            out->hold_on_until = ov.hold_on_until;
+            out->hold_on_remaining_s = ov.hold_on_until - now;
+        }
+    }
+}
+
+esp_err_t nas_ctl_set_skip_next_off(bool enabled)
+{
+    if (nas_ctl_is_busy()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    schedule_override_t ov;
+    override_snapshot(&ov);
+    if (ov.skip_next_off == enabled) {
+        return ESP_OK;
+    }
+    ov.skip_next_off = enabled;
+    esp_err_t err = override_apply(&ov);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to save skip override: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "skip next power-off override: %s", enabled ? "on" : "off");
+    event_log_add("%s", enabled ? "已设置跳过下一次定时关机" : "已取消跳过下一次定时关机");
+    return ESP_OK;
+}
+
+esp_err_t nas_ctl_set_schedule_paused(bool paused)
+{
+    if (nas_ctl_is_busy()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    schedule_override_t ov;
+    override_snapshot(&ov);
+    if (ov.schedule_paused == paused) {
+        return ESP_OK;
+    }
+    ov.schedule_paused = paused;
+    esp_err_t err = override_apply(&ov);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to save pause override: %s", esp_err_to_name(err));
+        return err;
+    }
+    if (!paused) {
+        s_desired_valid = false;
+    }
+    ESP_LOGI(TAG, "schedule paused override: %s", paused ? "on" : "off");
+    event_log_add("%s", paused ? "自动日程已暂停" : "自动日程已恢复");
+    return ESP_OK;
+}
+
+esp_err_t nas_ctl_set_hold_on_seconds(uint32_t seconds)
+{
+    if (nas_ctl_is_busy()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    int64_t until = 0;
+    if (seconds > 0) {
+        if (!time_sync_is_valid()) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        time_t now = time(NULL);
+        if (now <= 0) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        until = (int64_t)now + (int64_t)seconds;
+    }
+
+    schedule_override_t ov;
+    override_snapshot(&ov);
+    if (ov.hold_on_until == until) {
+        return ESP_OK;
+    }
+    ov.hold_on_until = until;
+    esp_err_t err = override_apply(&ov);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to save hold-on override: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "hold-on override: %lld", (long long)until);
+    if (seconds > 0) {
+        unsigned hours = (unsigned)((seconds + 3599u) / 3600u);
+        event_log_add("已设置保持开机（%u 小时）", hours);
+    } else {
+        event_log_add("已取消保持开机");
+    }
+    return ESP_OK;
 }
 
 /* ---------------- TCP helpers ---------------- */
@@ -843,6 +1121,7 @@ void nas_ctl_init(void)
         s_ssh_ready = true;
     }
     rules_load_nvs();
+    overrides_load_nvs();
     s_rules_changed = false;
     s_manual_action = MANUAL_NONE;
     s_fn_enable = true;
@@ -900,45 +1179,101 @@ void nas_ctl_tick(void)
      * reconciliation; it takes effect from the next rule boundary.
      */
     if (wifi_up && time_valid) {
-        bool desired;
-        if (schedule_latest_desired(&desired)) {
-            if (!s_desired_valid) {
-                s_desired_valid = true;
-                s_desired = desired;
-                taskENTER_CRITICAL(&s_state_lock);
-                s_rules_changed = false;
-                taskEXIT_CRITICAL(&s_state_lock);
-                ESP_LOGI(TAG, "Schedule: desired state is %s (boot reconcile %s)",
-                         desired ? "ON" : "OFF",
-                         NAS_RECONCILE_ON_BOOT ? "enabled" : "disabled");
-                event_log_add("时间表目标：%s（启动校准：%s）",
-                              desired ? "开机" : "关机",
-                              NAS_RECONCILE_ON_BOOT ? "启用" : "禁用");
-                if (NAS_RECONCILE_ON_BOOT) {
-                    start_action(desired);
-                }
-            } else if (desired != s_desired) {
-                bool rules_changed;
-                taskENTER_CRITICAL(&s_state_lock);
-                rules_changed = s_rules_changed;
-                s_rules_changed = false;
-                taskEXIT_CRITICAL(&s_state_lock);
-                s_desired = desired;
-                if (rules_changed) {
-                    ESP_LOGI(TAG, "Schedule updated; desired %s waits for next rule time",
-                             desired ? "ON" : "OFF");
-                    event_log_add("时间表已更新，目标 %s 将在下一规则时刻生效",
-                                  desired ? "开机" : "关机");
+        schedule_override_t ov;
+        override_snapshot(&ov);
+        int64_t now_epoch = (int64_t)time(NULL);
+
+        if (ov.hold_on_until > 0 && now_epoch >= ov.hold_on_until) {
+            ov.hold_on_until = 0;
+            esp_err_t err = override_save_nvs(&ov);
+            override_store_ram(&ov);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "failed to persist expired hold-on: %s", esp_err_to_name(err));
+            }
+            ESP_LOGI(TAG, "hold-on period ended");
+            event_log_add("保持开机已结束");
+            if (!ov.schedule_paused) {
+                s_desired_valid = false;
+            }
+        }
+
+        if (!ov.schedule_paused) {
+            bool hold_active = ov.hold_on_until > now_epoch;
+            bool desired;
+            if (schedule_latest_desired(&desired)) {
+                if (!s_desired_valid) {
+                    s_desired_valid = true;
+                    s_desired = desired;
+                    taskENTER_CRITICAL(&s_state_lock);
+                    s_rules_changed = false;
+                    taskEXIT_CRITICAL(&s_state_lock);
+                    ESP_LOGI(TAG, "Schedule: desired state is %s (boot reconcile %s)",
+                             desired ? "ON" : "OFF",
+                             NAS_RECONCILE_ON_BOOT ? "enabled" : "disabled");
+                    event_log_add("时间表目标：%s（启动校准：%s）",
+                                  desired ? "开机" : "关机",
+                                  NAS_RECONCILE_ON_BOOT ? "启用" : "禁用");
+                    if (NAS_RECONCILE_ON_BOOT) {
+                        if (!desired && hold_active) {
+                            ESP_LOGI(TAG, "hold-on active; deferring scheduled power-off");
+                            event_log_add("保持开机中，暂不执行关机校准");
+                        } else {
+                            start_action(desired);
+                        }
+                    }
+                } else if (desired != s_desired) {
+                    bool rules_changed;
+                    taskENTER_CRITICAL(&s_state_lock);
+                    rules_changed = s_rules_changed;
+                    s_rules_changed = false;
+                    taskEXIT_CRITICAL(&s_state_lock);
+                    s_desired = desired;
+                    if (rules_changed) {
+                        ESP_LOGI(TAG, "Schedule updated; desired %s waits for next rule time",
+                                 desired ? "ON" : "OFF");
+                        event_log_add("时间表已更新，目标 %s 将在下一规则时刻生效",
+                                      desired ? "开机" : "关机");
+                    } else {
+                        bool skipped_by_skip = false;
+                        bool skipped_by_hold = false;
+                        if (!desired) {
+                            if (ov.skip_next_off) {
+                                schedule_override_t next = ov;
+                                next.skip_next_off = false;
+                                esp_err_t err = override_save_nvs(&next);
+                                override_store_ram(&next);
+                                if (err != ESP_OK) {
+                                    ESP_LOGW(TAG, "failed to persist consumed skip: %s",
+                                             esp_err_to_name(err));
+                                }
+                                ov = next;
+                                skipped_by_skip = true;
+                            }
+                            if (hold_active) {
+                                skipped_by_hold = true;
+                            }
+                        }
+                        if (skipped_by_skip && skipped_by_hold) {
+                            ESP_LOGI(TAG, "Scheduled power-off skipped (hold-on active)");
+                            event_log_add("已跳过本次定时关机（保持开机中）");
+                        } else if (skipped_by_skip) {
+                            ESP_LOGI(TAG, "Scheduled power-off skipped once");
+                            event_log_add("已跳过本次定时关机");
+                        } else if (skipped_by_hold) {
+                            ESP_LOGI(TAG, "Scheduled power-off skipped (hold-on active)");
+                            event_log_add("保持开机中，跳过本次定时关机");
+                        } else {
+                            ESP_LOGI(TAG, "Schedule transition: desired state -> %s",
+                                     desired ? "ON" : "OFF");
+                            event_log_add("时间表触发，目标切换为 %s", desired ? "开机" : "关机");
+                            start_action(desired);
+                        }
+                    }
                 } else {
-                    ESP_LOGI(TAG, "Schedule transition: desired state -> %s",
-                             desired ? "ON" : "OFF");
-                    event_log_add("时间表触发，目标切换为 %s", desired ? "开机" : "关机");
-                    start_action(desired);
+                    taskENTER_CRITICAL(&s_state_lock);
+                    s_rules_changed = false;
+                    taskEXIT_CRITICAL(&s_state_lock);
                 }
-            } else {
-                taskENTER_CRITICAL(&s_state_lock);
-                s_rules_changed = false;
-                taskEXIT_CRITICAL(&s_state_lock);
             }
         }
     }

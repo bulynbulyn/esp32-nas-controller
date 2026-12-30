@@ -218,6 +218,41 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "desired",
                             !desired_valid ? "unknown" : (desired ? "on" : "off"));
     cJSON_AddStringToObject(root, "action", nas_ctl_action_str());
+
+    nas_override_state_t ov;
+    nas_ctl_get_overrides(&ov);
+    cJSON *ov_json = cJSON_AddObjectToObject(root, "overrides");
+    if (ov_json != NULL) {
+        cJSON_AddBoolToObject(ov_json, "schedule_paused", ov.schedule_paused);
+        cJSON_AddBoolToObject(ov_json, "skip_next_off", ov.skip_next_off);
+        cJSON_AddBoolToObject(ov_json, "hold_on_active", ov.hold_on_active);
+        cJSON_AddNumberToObject(ov_json, "hold_on_remaining_s",
+                                (double)ov.hold_on_remaining_s);
+        cJSON_AddNumberToObject(ov_json, "hold_on_until",
+                                (double)ov.hold_on_until);
+    }
+
+    nas_next_action_t next_action;
+    if (nas_ctl_get_next_action(&next_action)) {
+        cJSON *na = cJSON_AddObjectToObject(root, "next_action");
+        if (na != NULL) {
+            cJSON_AddStringToObject(na, "action", next_action.power_on ? "on" : "off");
+            cJSON_AddNumberToObject(na, "at", (double)next_action.when);
+            cJSON_AddNumberToObject(na, "in_seconds", (double)next_action.in_seconds);
+            time_t at = (time_t)next_action.when;
+            struct tm at_tm;
+            char at_buf[32] = "?";
+            if (localtime_r(&at, &at_tm) != NULL) {
+                if (strftime(at_buf, sizeof(at_buf), "%m-%d %H:%M", &at_tm) == 0) {
+                    snprintf(at_buf, sizeof(at_buf), "?");
+                }
+            }
+            cJSON_AddStringToObject(na, "time", at_buf);
+        }
+    } else {
+        cJSON_AddNullToObject(root, "next_action");
+    }
+
     cJSON_AddNumberToObject(root, "free_heap", esp_get_free_heap_size());
     cJSON_AddStringToObject(root, "fw_version", FW_VERSION);
     const esp_app_desc_t *app = esp_app_get_description();
@@ -414,6 +449,76 @@ static esp_err_t fnconnect_post_handler(httpd_req_t *req)
     return send_json(req, resp, "202 Accepted");
 }
 
+static esp_err_t override_post_handler(httpd_req_t *req)
+{
+    if (!token_ok(req)) {
+        return send_error(req, "401 Unauthorized", "unauthorized");
+    }
+    char body[256];
+    if (req->content_len == 0 || req->content_len >= sizeof(body)) {
+        return send_error(req, "400 Bad Request", "invalid body");
+    }
+    if (read_body(req, body, sizeof(body)) != ESP_OK) {
+        return send_error(req, "400 Bad Request", "body receive failed");
+    }
+
+    cJSON *root = cJSON_Parse(body);
+    if (root == NULL) {
+        return send_error(req, "400 Bad Request", "invalid json");
+    }
+    cJSON *j_action = cJSON_GetObjectItemCaseSensitive(root, "action");
+    cJSON *j_hours = cJSON_GetObjectItemCaseSensitive(root, "hours");
+    char action[32] = "";
+    int hours = 0;
+    bool has_hours = false;
+    if (cJSON_IsString(j_action) && j_action->valuestring != NULL) {
+        snprintf(action, sizeof(action), "%s", j_action->valuestring);
+    }
+    if (cJSON_IsNumber(j_hours)) {
+        hours = j_hours->valueint;
+        has_hours = true;
+    }
+    cJSON_Delete(root);
+
+    esp_err_t err;
+    if (strcmp(action, "skip_next_off") == 0) {
+        err = nas_ctl_set_skip_next_off(true);
+    } else if (strcmp(action, "clear_skip_next_off") == 0) {
+        err = nas_ctl_set_skip_next_off(false);
+    } else if (strcmp(action, "pause") == 0) {
+        err = nas_ctl_set_schedule_paused(true);
+    } else if (strcmp(action, "resume") == 0) {
+        err = nas_ctl_set_schedule_paused(false);
+    } else if (strcmp(action, "hold_on") == 0) {
+        if (!has_hours || hours < 1 || hours > 168) {
+            return send_error(req, "400 Bad Request", "hours must be 1..168");
+        }
+        if (!time_sync_is_valid()) {
+            return send_error(req, "503 Service Unavailable", "time not synced");
+        }
+        err = nas_ctl_set_hold_on_seconds((uint32_t)hours * 3600u);
+    } else if (strcmp(action, "clear_hold_on") == 0) {
+        err = nas_ctl_set_hold_on_seconds(0);
+    } else {
+        return send_error(req, "400 Bad Request", "unknown override action");
+    }
+
+    if (err == ESP_ERR_INVALID_STATE) {
+        return send_error(req, "409 Conflict", "action already in progress");
+    }
+    if (err != ESP_OK) {
+        return send_error(req, "500 Internal Server Error", "failed to save override");
+    }
+
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddStringToObject(resp, "message", "override updated");
+    return send_json(req, resp, NULL);
+}
+
 static esp_err_t reboot_post_handler(httpd_req_t *req)
 {
     if (!token_ok(req)) {
@@ -530,6 +635,7 @@ static const httpd_uri_t s_uris[] = {
     { .uri = "/api/schedule",  .method = HTTP_POST, .handler = schedule_post_handler },
     { .uri = "/api/power",     .method = HTTP_POST, .handler = power_post_handler },
     { .uri = "/api/fnconnect", .method = HTTP_POST, .handler = fnconnect_post_handler },
+    { .uri = "/api/override",  .method = HTTP_POST, .handler = override_post_handler },
     { .uri = "/api/ota",       .method = HTTP_POST, .handler = ota_post_handler },
     { .uri = "/api/reboot",    .method = HTTP_POST, .handler = reboot_post_handler },
 };

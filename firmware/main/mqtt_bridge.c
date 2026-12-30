@@ -56,6 +56,12 @@ typedef enum {
     CMD_FN_ON,
     CMD_FN_OFF,
     CMD_STATUS,
+    CMD_SKIP_NEXT_OFF,
+    CMD_CLEAR_SKIP_NEXT_OFF,
+    CMD_PAUSE,
+    CMD_RESUME,
+    CMD_HOLD_ON,
+    CMD_CLEAR_HOLD_ON,
 } mqtt_command_t;
 
 static esp_mqtt_client_handle_t s_client;
@@ -70,7 +76,7 @@ static char s_result_topic[MQTT_TOPIC_LEN];
 static char s_rx_buf[MQTT_RX_BUF_LEN];
 static size_t s_rx_len;
 static bool s_rx_overflow;
-static char s_last_signature[64];
+static char s_last_signature[128];
 static int64_t s_next_status_ms;
 
 static int64_t now_ms(void)
@@ -118,6 +124,24 @@ static mqtt_command_t parse_action(const char *action)
     if (strcmp(action, "status") == 0) {
         return CMD_STATUS;
     }
+    if (strcmp(action, "skip_next_off") == 0) {
+        return CMD_SKIP_NEXT_OFF;
+    }
+    if (strcmp(action, "clear_skip_next_off") == 0) {
+        return CMD_CLEAR_SKIP_NEXT_OFF;
+    }
+    if (strcmp(action, "pause") == 0) {
+        return CMD_PAUSE;
+    }
+    if (strcmp(action, "resume") == 0) {
+        return CMD_RESUME;
+    }
+    if (strcmp(action, "hold_on") == 0) {
+        return CMD_HOLD_ON;
+    }
+    if (strcmp(action, "clear_hold_on") == 0) {
+        return CMD_CLEAR_HOLD_ON;
+    }
     return CMD_UNKNOWN;
 }
 
@@ -139,6 +163,8 @@ static void handle_command(char *payload, size_t len)
     (void)len;
     char action[32] = "";
     char token[128] = "";
+    char param[16] = "";
+    int hours = -1;
     bool parsed = false;
 
     if (payload[0] == '{') {
@@ -149,11 +175,15 @@ static void handle_command(char *payload, size_t len)
         }
         cJSON *j_action = cJSON_GetObjectItemCaseSensitive(root, "action");
         cJSON *j_token = cJSON_GetObjectItemCaseSensitive(root, "token");
+        cJSON *j_hours = cJSON_GetObjectItemCaseSensitive(root, "hours");
         if (cJSON_IsString(j_action) && j_action->valuestring != NULL) {
             snprintf(action, sizeof(action), "%s", j_action->valuestring);
         }
         if (cJSON_IsString(j_token) && j_token->valuestring != NULL) {
             snprintf(token, sizeof(token), "%s", j_token->valuestring);
+        }
+        if (cJSON_IsNumber(j_hours)) {
+            hours = j_hours->valueint;
         }
         cJSON_Delete(root);
         parsed = action[0] != '\0' && token[0] != '\0';
@@ -162,12 +192,25 @@ static void handle_command(char *payload, size_t len)
         char *a = strtok_r(payload, " \t\r\n", &save);
         char *t = strtok_r(NULL, " \t\r\n", &save);
         if (a != NULL) {
+            char *colon = strchr(a, ':');
+            if (colon != NULL) {
+                *colon = '\0';
+                snprintf(param, sizeof(param), "%s", colon + 1);
+            }
             snprintf(action, sizeof(action), "%s", a);
         }
         if (t != NULL) {
             snprintf(token, sizeof(token), "%s", t);
         }
         parsed = action[0] != '\0' && token[0] != '\0';
+    }
+
+    if (param[0] != '\0') {
+        char *end = NULL;
+        long value = strtol(param, &end, 10);
+        if (end != param && *end == '\0' && value >= 0 && value <= 168) {
+            hours = (int)value;
+        }
     }
 
     if (!parsed) {
@@ -190,8 +233,13 @@ static void handle_command(char *payload, size_t len)
         queue_result(true, action, "status queued");
         return;
     }
+    if (command == CMD_HOLD_ON && (hours < 1 || hours > 168)) {
+        queue_result(false, action, "hours must be 1..168");
+        return;
+    }
 
     esp_err_t err;
+    bool immediate = false;
     switch (command) {
     case CMD_POWER_ON:
         err = nas_ctl_request_power(true);
@@ -205,6 +253,30 @@ static void handle_command(char *payload, size_t len)
     case CMD_FN_OFF:
         err = nas_ctl_request_fnconnect(false);
         break;
+    case CMD_SKIP_NEXT_OFF:
+        err = nas_ctl_set_skip_next_off(true);
+        immediate = true;
+        break;
+    case CMD_CLEAR_SKIP_NEXT_OFF:
+        err = nas_ctl_set_skip_next_off(false);
+        immediate = true;
+        break;
+    case CMD_PAUSE:
+        err = nas_ctl_set_schedule_paused(true);
+        immediate = true;
+        break;
+    case CMD_RESUME:
+        err = nas_ctl_set_schedule_paused(false);
+        immediate = true;
+        break;
+    case CMD_HOLD_ON:
+        err = nas_ctl_set_hold_on_seconds((uint32_t)hours * 3600u);
+        immediate = true;
+        break;
+    case CMD_CLEAR_HOLD_ON:
+        err = nas_ctl_set_hold_on_seconds(0);
+        immediate = true;
+        break;
     default:
         err = ESP_ERR_INVALID_ARG;
         break;
@@ -213,10 +285,13 @@ static void handle_command(char *payload, size_t len)
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "command accepted: %s", action);
         event_log_add("收到 MQTT 指令：%s", action);
-        queue_result(true, action, "queued");
+        queue_result(true, action, immediate ? "updated" : "queued");
+        if (immediate) {
+            s_force_status = true;
+        }
     } else {
-        ESP_LOGW(TAG, "command rejected (busy or offline): %s", action);
-        queue_result(false, action, "rejected: busy or offline");
+        ESP_LOGW(TAG, "command rejected (busy or unavailable): %s", action);
+        queue_result(false, action, "rejected: busy or unavailable");
     }
 }
 
@@ -300,12 +375,23 @@ static void state_signature(char *out, size_t out_len)
 {
     bool desired_valid = false;
     bool desired = nas_ctl_desired_state(&desired_valid);
-    snprintf(out, out_len, "%d|%d|%d|%d|%s",
+    nas_override_state_t ov;
+    nas_ctl_get_overrides(&ov);
+    nas_next_action_t next;
+    bool has_next = nas_ctl_get_next_action(&next);
+    snprintf(out, out_len, "%d|%d|%d|%d|%s|%d|%d|%d|%lld|%d|%d|%lld",
              nas_ctl_is_online() ? 1 : 0,
              desired_valid ? 1 : 0,
              desired ? 1 : 0,
              wifi_mgr_is_connected() ? 1 : 0,
-             nas_ctl_action_str());
+             nas_ctl_action_str(),
+             ov.schedule_paused ? 1 : 0,
+             ov.skip_next_off ? 1 : 0,
+             ov.hold_on_active ? 1 : 0,
+             (long long)ov.hold_on_until,
+             has_next ? 1 : 0,
+             has_next && next.power_on ? 1 : 0,
+             (long long)(has_next ? next.when : 0));
 }
 
 static void publish_status(void)
@@ -340,6 +426,40 @@ static void publish_status(void)
     cJSON_AddStringToObject(root, "time", timebuf);
     cJSON_AddNumberToObject(root, "uptime_s", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddStringToObject(root, "fw_version", FW_VERSION);
+
+    nas_override_state_t ov;
+    nas_ctl_get_overrides(&ov);
+    cJSON *ov_json = cJSON_AddObjectToObject(root, "overrides");
+    if (ov_json != NULL) {
+        cJSON_AddBoolToObject(ov_json, "schedule_paused", ov.schedule_paused);
+        cJSON_AddBoolToObject(ov_json, "skip_next_off", ov.skip_next_off);
+        cJSON_AddBoolToObject(ov_json, "hold_on_active", ov.hold_on_active);
+        cJSON_AddNumberToObject(ov_json, "hold_on_remaining_s",
+                                (double)ov.hold_on_remaining_s);
+        cJSON_AddNumberToObject(ov_json, "hold_on_until",
+                                (double)ov.hold_on_until);
+    }
+
+    nas_next_action_t next_action;
+    if (nas_ctl_get_next_action(&next_action)) {
+        cJSON *na = cJSON_AddObjectToObject(root, "next_action");
+        if (na != NULL) {
+            cJSON_AddStringToObject(na, "action", next_action.power_on ? "on" : "off");
+            cJSON_AddNumberToObject(na, "at", (double)next_action.when);
+            cJSON_AddNumberToObject(na, "in_seconds", (double)next_action.in_seconds);
+            time_t at = (time_t)next_action.when;
+            struct tm at_tm;
+            char at_buf[32] = "?";
+            if (localtime_r(&at, &at_tm) != NULL) {
+                if (strftime(at_buf, sizeof(at_buf), "%m-%d %H:%M", &at_tm) == 0) {
+                    snprintf(at_buf, sizeof(at_buf), "?");
+                }
+            }
+            cJSON_AddStringToObject(na, "time", at_buf);
+        }
+    } else {
+        cJSON_AddNullToObject(root, "next_action");
+    }
 
     event_log_entry_t events[EVENT_LOG_CAPACITY];
     size_t event_count = event_log_snapshot(events, EVENT_LOG_CAPACITY);
