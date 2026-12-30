@@ -206,6 +206,8 @@ idf.py -p /dev/ttyACM0 flash monitor
 - `/dev/ttyACM0` 替换为你的串口设备；Windows 下通常是 `COMx`
 - 串口日志走 ESP32-C3 的 USB Serial/JTAG，波特率设置不生效
 - 首次烧录会写入双 OTA 分区表。若板子之前运行的是旧版单分区布局，先执行一次 `idf.py -p <PORT> erase-flash` 再烧录（会清空 NVS 和旧规则）
+- 当前默认开启 Flash Encryption（Development 模式，未启用 Secure Boot），并由 ESP-IDF 自动启用 NVS 加密。首次启动会烧写 eFuse 并原地加密 Flash，请保持供电；迁移时建议先执行 `idf.py -p <PORT> erase-flash`，旧 NVS 定时规则需要重新配置
+- 设备完成首次加密后，USB 串口升级需改用 `idf.py -p <PORT> encrypted-flash`（只更新应用可用 `encrypted-app-flash`）；日常升级继续使用网页 OTA，无需处理加密
 - 也可以使用辅助脚本：`setup/build-firmware.sh`、`setup/flash-firmware.sh`，脚本默认使用 `$IDF_PATH` 或 `$HOME/esp/esp-idf`
 
 如果烧录后串口只输出 `waiting for download`，短按板子上的 **RESET/EN** 键或重新插拔 USB。
@@ -425,7 +427,8 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 
 - **不要提交** `firmware/main/secrets.h`、`firmware/main/esp32_nas_rsa*`、`hostkeys.txt` 或任何包含真实 IP/MAC/令牌的文件；仓库 `.gitignore` 已覆盖它们
 - 仓库通过 `.gitignore` 排除了本地配置、私钥、主机密钥、个人笔记和构建产物；发布或分享时请使用 `git push`，不要直接打包上传整个本地目录
-- `secrets.h` 中的 Wi-Fi 密码、Web 访问令牌会编译进固件；固件内嵌的 SSH 私钥也是明文存储。请妥善保管固件和串口日志
+- 设备端默认开启 Flash Encryption（XTS-AES-128）和 NVS 加密：固件、应用及 NVS 中的数据（包括 Wi-Fi 凭据）在 Flash 内以密文存储。当前为 Development 模式且未启用 Secure Boot，UART 仍可刷入明文固件，无法防止物理刷写/篡改
+- `secrets.h` 中的 Wi-Fi 密码、Web 访问令牌会编译进固件，SSH 私钥也内嵌在镜像中；构建产物 `.bin`、`build/` 目录和串口日志仍是明文，请妥善保管，不要分享或提交
 - Web/API 是局域网内的明文 HTTP，没有 HTTPS；不要直接做端口映射暴露到公网。需要外网访问时请走 VPN
 - `WEB_TOKEN` 是唯一访问控制，请使用足够长的随机值；泄露后更换并重新编译/OTA
 - 建议给 ESP32 在路由器中固定 IP，并通过防火墙限制只有你能访问它
