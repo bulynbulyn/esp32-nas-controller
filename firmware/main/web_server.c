@@ -369,6 +369,51 @@ static esp_err_t power_post_handler(httpd_req_t *req)
     return send_json(req, resp, "202 Accepted");
 }
 
+static esp_err_t fnconnect_post_handler(httpd_req_t *req)
+{
+    if (!token_ok(req)) {
+        return send_error(req, "401 Unauthorized", "unauthorized");
+    }
+    char body[256];
+    if (req->content_len == 0 || req->content_len >= sizeof(body)) {
+        return send_error(req, "400 Bad Request", "invalid body");
+    }
+    if (read_body(req, body, sizeof(body)) != ESP_OK) {
+        return send_error(req, "400 Bad Request", "body receive failed");
+    }
+
+    cJSON *root = cJSON_Parse(body);
+    if (root == NULL) {
+        return send_error(req, "400 Bad Request", "invalid json");
+    }
+    cJSON *action = cJSON_GetObjectItemCaseSensitive(root, "action");
+    bool on;
+    if (cJSON_IsString(action) && strcmp(action->valuestring, "on") == 0) {
+        on = true;
+    } else if (cJSON_IsString(action) && strcmp(action->valuestring, "off") == 0) {
+        on = false;
+    } else {
+        cJSON_Delete(root);
+        return send_error(req, "400 Bad Request", "action must be on or off");
+    }
+    cJSON_Delete(root);
+
+    if (!wifi_mgr_is_connected()) {
+        return send_error(req, "503 Service Unavailable", "wifi disconnected");
+    }
+    if (nas_ctl_request_fnconnect(on) != ESP_OK) {
+        return send_error(req, "409 Conflict", "action already in progress");
+    }
+
+    cJSON *resp = cJSON_CreateObject();
+    if (resp == NULL) {
+        return httpd_resp_send_500(req);
+    }
+    cJSON_AddBoolToObject(resp, "ok", true);
+    cJSON_AddStringToObject(resp, "message", "fnconnect action queued");
+    return send_json(req, resp, "202 Accepted");
+}
+
 static esp_err_t reboot_post_handler(httpd_req_t *req)
 {
     if (!token_ok(req)) {
@@ -484,6 +529,7 @@ static const httpd_uri_t s_uris[] = {
     { .uri = "/api/schedule",  .method = HTTP_GET,  .handler = schedule_get_handler },
     { .uri = "/api/schedule",  .method = HTTP_POST, .handler = schedule_post_handler },
     { .uri = "/api/power",     .method = HTTP_POST, .handler = power_post_handler },
+    { .uri = "/api/fnconnect", .method = HTTP_POST, .handler = fnconnect_post_handler },
     { .uri = "/api/ota",       .method = HTTP_POST, .handler = ota_post_handler },
     { .uri = "/api/reboot",    .method = HTTP_POST, .handler = reboot_post_handler },
 };

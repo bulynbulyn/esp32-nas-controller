@@ -16,3 +16,4 @@ const char *nas_ctl_action_str(void);
 size_t nas_ctl_get_rules(nas_schedule_rule_t *out, size_t max);
 esp_err_t nas_ctl_set_rules(const nas_schedule_rule_t *rules, size_t count);
 esp_err_t nas_ctl_request_power(bool on);
+esp_err_t nas_ctl_request_fnconnect(bool on);

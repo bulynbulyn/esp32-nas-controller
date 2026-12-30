@@ -1,9 +1,11 @@
-# ESP32-C3 NAS 电源控制器
+# ESP32-C3 NAS 电源与 FN Connect 控制器
 
-用一块 ESP32-C3 SuperMini 控制局域网里的 NAS 开关机：
+用一块 ESP32-C3 SuperMini 控制局域网里的 NAS 开关机和 FN Connect：
 
 - **开机**：发送 Wake-on-LAN 魔术包
 - **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令
+- **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect 服务；NAS 关机时会先自动 WOL
+- **MQTT 远程触发**：通过公网或自建 MQTT Broker 远程下发开机、关机、开启/关闭 FN Connect 指令，并回传状态
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
 - **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
 - **HTTP API**：供脚本或其他系统调用
@@ -40,7 +42,7 @@
 │   └── main/
 │       ├── app_config.h         # 通用默认配置（可被 secrets.h 覆盖）
 │       ├── secrets.example.h    # 本地配置模板，复制成 secrets.h 后填写
-│       ├── main.c / nas_ctl.c / web_server.c / ...
+│       ├── main.c / nas_ctl.c / mqtt_bridge.c / web_server.c / ...
 │       └── web_page.html        # 内嵌的网页界面
 └── setup/
     ├── build-firmware.sh
@@ -105,7 +107,8 @@ cp firmware/main/secrets.example.h firmware/main/secrets.h
 /* NAS 连接信息 */
 #define NAS_IP_ADDR "192.168.1.100"       /* NAS 的局域网 IP */
 #define NAS_SSH_PORT 22                    /* NAS 的 SSH 端口 */
-#define NAS_SSH_USER "espctl"              /* NAS 上的受限账号 */
+#define NAS_SSH_USER "espctl"              /* NAS 上的受限关机账号 */
+#define NAS_FN_SSH_USER "espfn"            /* NAS 上的受限 FN Connect 账号 */
 #define NAS_MAC_BYTES { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF } /* NAS 网卡 MAC */
 #define NAS_SUBNET_BROADCAST "192.168.1.255" /* 所在网段的广播地址 */
 ```
@@ -114,6 +117,20 @@ cp firmware/main/secrets.example.h firmware/main/secrets.h
 - MAC 转换示例：`AA:BB:CC:DD:EE:FF` → `{ 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }`
 - 不知道 MAC 时，在 NAS 上运行 `ip link` 查看有线网卡地址
 - `NAS_IP_ADDR` 等值在 `secrets.h` 中定义后会覆盖 `app_config.h` 的占位默认值
+
+可选：在 `secrets.h` 中追加以下配置即可启用 MQTT 远程触发：
+
+```c
+#define MQTT_BROKER_URI "mqtts://broker.example.com:8883"
+#define MQTT_USERNAME "broker-user"
+#define MQTT_PASSWORD "broker-password"
+#define MQTT_TOPIC_PREFIX "fnos-nas-ctl/your-unique-suffix"
+#define MQTT_CMD_TOKEN "用 openssl rand -hex 24 生成的随机值"
+```
+
+- 不定义 `MQTT_BROKER_URI` 时固件不会连接 MQTT，其余功能不受影响
+- 生产环境请使用 `mqtts://`（TLS），并设置非空的 `MQTT_CMD_TOKEN`；每条指令都必须携带该令牌
+- `MQTT_TOPIC_PREFIX` 建议包含随机后缀，避免使用常见的默认主题
 
 #### 配置 NAS 主机密钥指纹
 
@@ -128,7 +145,7 @@ python3 setup/hostkeys-to-c.py /tmp/nas-hostkeys.txt >> firmware/main/secrets.h
 
 如果重复生成过主机密钥数组，先删除 `secrets.h` 中旧的 `NAS_HOSTKEY_*` 定义再追加，避免重复宏。`/tmp/nas-hostkeys.txt` 只用于本地生成，不要提交到仓库。
 
-### 4. 在 NAS 上创建受限关机账号
+### 4. 在 NAS 上创建受限账号（关机 + FN Connect）
 
 把脚本和刚才生成的公钥传到 NAS：
 
@@ -140,18 +157,23 @@ ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
 
 脚本会：
 
-- 创建本地用户 `espctl`（或通过 `NAS_USER=...` 指定）并锁定密码登录
-- 把公钥写入 `/home/<用户>/.ssh/authorized_keys`，加上 `restrict` 和强制命令限制
-- 写入 sudoers，只允许 `poweroff`（测试模式下换成 `/bin/echo ssh-ok`）
+- 创建本地用户 `espctl`（或通过 `NAS_USER=...` 指定）：锁定密码登录，只允许 `poweroff`
+- 创建本地用户 `espfn`（或通过 `NAS_FN_USER=...` 指定）：锁定密码登录，只能通过受限脚本执行
+  `fnconnect-on`、`fnconnect-off`、`fnconnect-status`
+- 把公钥写入两个用户的 `/home/<用户>/.ssh/authorized_keys`，加上 `restrict` 和强制命令限制
+- 安装 `/usr/local/sbin/espfn-dispatch`、`/usr/local/sbin/espfn-ctl`，并写入对应的 sudoers 白名单
+- `--test` 模式下两个账号登录都只执行 `/bin/echo ssh-ok`
 
-先用 `--test` 验证公钥登录：
+先用 `--test` 验证两个账号的公钥登录：
 
 ```bash
 ssh -T -p <NAS_SSH_PORT> -i firmware/main/esp32_nas_rsa \
   -o IdentitiesOnly=yes -o BatchMode=yes espctl@<NAS_IP_ADDR>
+ssh -T -p <NAS_SSH_PORT> -i firmware/main/esp32_nas_rsa \
+  -o IdentitiesOnly=yes -o BatchMode=yes espfn@<NAS_IP_ADDR>
 ```
 
-输出 `ssh-ok` 就说明成功了。然后重新执行 **不带 `--test`** 的脚本命令，切换为真正的关机权限：
+两条都输出 `ssh-ok` 就说明成功了。然后重新执行 **不带 `--test`** 的脚本命令，切换为真正的权限：
 
 ```bash
 ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
@@ -159,6 +181,13 @@ ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
 ```
 
 > 切到正式模式后，用这个密钥登录会直接触发 NAS 关机，不要再把上面的 `ssh -T ...` 命令当作无影响的测试来执行。
+
+> 正式模式下 `espfn` 不带命令登录只会输出 FN Connect 服务状态，不会开关服务。FN Connect 服务的
+> systemd 单元名会随 fnOS 版本变化，脚本会自动探测 `fn-connect`、`trim_connect` 等常见名称；如未找到，
+> 可在 NAS 的 `/etc/espfn-ctl.conf` 中显式设置 `FNCONNECT_UNIT=...`。
+
+> 从旧版本升级时，重新执行一次不带 `--test` 的脚本即可补建 `espfn` 账号和 FN Connect 帮助脚本；
+> `espctl` 的关机行为保持不变。
 
 如果 NAS 的关机命令路径不是 `poweroff`，或系统没有 `sudo`/`ssh-keyscan` 的特殊行为，请按实际情况调整脚本和配置。
 
@@ -186,7 +215,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 4. 首次打开会要求输入 **访问令牌**，即 `secrets.h` 里的 `WEB_TOKEN`（仅保存在当前浏览器 `localStorage`）
 5. 建议在路由器里给 ESP32 设置 DHCP 固定 IP，方便长期访问
 
-页面可以查看 NAS 状态、手动开关机、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
+页面可以查看 NAS 状态、手动开关机、开启 FN Connect、编辑定时任务、上传固件 OTA，以及查看最近事件记录。
 
 ## 后续升级（OTA）
 
@@ -212,6 +241,7 @@ X-Auth-Token: <WEB_TOKEN>
 | GET | `/api/schedule` | 读取定时规则 |
 | POST | `/api/schedule` | 保存新规则（从下一个规则触发时刻生效） |
 | POST | `/api/power` | 手动开机/关机，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
+| POST | `/api/fnconnect` | 开启/关闭 FN Connect，body 为 `{"action":"on"}` 或 `{"action":"off"}` |
 | POST | `/api/ota` | OTA 上传，body 为固件 `.bin` 原始二进制 |
 | POST | `/api/reboot` | 重启 ESP32 |
 
@@ -237,11 +267,62 @@ curl -X POST http://<ESP32_IP>/api/power \
   -d '{"action":"on"}'
 ```
 
+## MQTT 远程触发（可选）
+
+在 `secrets.h` 中配置 `MQTT_BROKER_URI` 等参数后，设备联网会自动连接 Broker 并订阅命令主题：
+
+| 主题 | 方向 | 说明 |
+|---|---|---|
+| `<prefix>/cmd` | 订阅 | 接收远程指令 |
+| `<prefix>/status` | 发布（retained） | 设备/NAS 状态；连接、状态变化时以及每 30 秒更新 |
+| `<prefix>/result` | 发布 | 指令受理结果 |
+
+其中 `<prefix>` 是 `MQTT_TOPIC_PREFIX`。指令 payload 推荐使用 JSON：
+
+```json
+{"token": "<MQTT_CMD_TOKEN>", "action": "fnconnect_on"}
+```
+
+也支持纯文本 `fnconnect_on <MQTT_CMD_TOKEN>`。保留（retained）的指令会被忽略，避免设备重连后重复执行。
+
+| action | 说明 |
+|---|---|
+| `on` | 开机（WOL） |
+| `off` | 关机（SSH） |
+| `fnconnect_on` | 开启 FN Connect；NAS 离线时先 WOL，再通过 `espfn` 账号执行 |
+| `fnconnect_off` | 关闭 FN Connect |
+| `status` | 立即发布一次状态 |
+
+`power_on` / `nas_on`、`power_off` / `nas_off`、`fnconnect` / `fn_on`、`fn_off` 也可作为别名。
+
+示例（以 `mosquitto_pub`/`mosquitto_sub` 为例）：
+
+```bash
+mosquitto_sub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certificates.crt \
+  -t 'fnos-nas-ctl/<suffix>/status' -v
+
+mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certificates.crt \
+  -t 'fnos-nas-ctl/<suffix>/cmd' \
+  -m '{"token":"<MQTT_CMD_TOKEN>","action":"fnconnect_on"}'
+```
+
+`<prefix>/result` 返回的受理结果示例：
+
+```json
+{"ok": true, "action": "fnconnect_on", "message": "queued"}
+```
+
+`<prefix>/status` 包含 `bridge`、`nas_online`、`desired`、`action`、`wifi_connected`、`time_valid`、`time`、`uptime_s`、`fw_version`、`last_event_time`、`last_event` 等字段；动作是异步执行的，可结合 `action` 和 `last_event` 判断 FN Connect 开启成功、失败或超时。设备掉线时，Broker 会把状态主题更新为 `{"bridge":"offline"}`。
+
+> 如临时使用公共测试 Broker（例如 `mqtts://broker.emqx.io:8883`），请配合随机主题前缀和随机指令令牌，仅用于快速验证；长期使用建议换成自建或受 ACL 保护的 Broker。
+
 ## 行为说明
 
 - 状态检测：TCP 连接 NAS 的 SSH 端口，连续 2 次失败后判定离线
 - 开机：向 `NAS_SUBNET_BROADCAST:9` 和 `255.255.255.255:9` 发送 WOL 魔术包，每 60 秒重试；10 分钟未上线则放弃
 - 关机：SSH 公钥认证后执行 NAS 上的受限命令；5 分钟未离线则重试，不会强制断电
+- FN Connect：NAS 离线时先按开机流程 WOL，上线后通过 `espfn` 账号执行 `fnconnect-on/off`；SSH 失败每 60 秒重试，5 分钟未成功则超时
+- MQTT：断线自动重连；指令必须携带 `MQTT_CMD_TOKEN` 且不会执行 retained 指令；状态主题 retained 发布，指令受理结果发布到 `result`
 - 手动操作立即执行但不修改时间表；下一次规则触发后会重新按时间表校准
 - 保存时间表后，新规则从下一个规则时刻开始执行，不会立即改变 NAS 状态
 - 上电联网并对时成功后，会按当前规则校准一次 NAS 状态
@@ -258,13 +339,18 @@ curl -X POST http://<ESP32_IP>/api/power \
 - `WEB_TOKEN` 是唯一访问控制，请使用足够长的随机值；泄露后更换并重新编译/OTA
 - 建议给 ESP32 在路由器中固定 IP，并通过防火墙限制只有你能访问它
 - 若不小心把凭据提交到 Git，立即更换 Wi-Fi 密码、Web Token 和 SSH 密钥，并清理 Git 历史
-- 在 NAS 上只开放受限账号和关机命令，不要把管理员账号或 shell 权限交给 ESP32
+- 在 NAS 上只开放受限账号（`espctl` 关机、`espfn` 控制 FN Connect），不要把管理员账号或 shell 权限交给 ESP32
+- MQTT 凭证、主题前缀和 `MQTT_CMD_TOKEN` 会编译进固件；务必使用 `mqtts://`，为 Broker 启用认证/ACL，限制只有你的设备能发布 `<prefix>/cmd`。公共 Broker 上不要使用容易猜到的主题或令牌，泄露后立即更换并重新编译/OTA
+- FN Connect 开启后 NAS 会暴露远程访问入口，不需要时及时关闭
 
 ## 常见问题
 
 - **开机后网页打不开**：确认设备已连接 2.4 GHz Wi-Fi；用串口日志或路由器客户端列表查看设备 IP
 - **SSH 主机密钥校验失败**：重新执行 `ssh-keyscan` 和 `setup/hostkeys-to-c.py`，更新 `secrets.h` 中对应的 `NAS_HOSTKEY_SHA256_*`
 - **公钥认证失败**：确认 `firmware/main/esp32_nas_rsa.pub` 已写入 NAS 的 `authorized_keys`，且 `secrets.h` 的 `NAS_SSH_USER` 与 NAS 用户一致
+- **FN Connect 操作失败**：确认已用新版 `nas-setup-espctl.sh` 创建 `espfn` 账号并完成正式模式安装；在 NAS 上执行 `systemctl list-unit-files | grep -iE 'fn|trim'` 确认服务名，必要时在 `/etc/espfn-ctl.conf` 设置 `FNCONNECT_UNIT=`
+- **MQTT 连不上 Broker**：检查 `MQTT_BROKER_URI`、用户名/密码、`mqtts://` 端口和 DNS；公共 Broker 需要设备能访问公网 8883 端口
+- **MQTT 指令没有执行**：确认发布到了 `<prefix>/cmd`，payload 中 `token` 与 `MQTT_CMD_TOKEN` 一致，并查看 `<prefix>/result` 和事件记录；设备正在执行其他动作时会拒绝新指令
 - **WOL 不生效**：确认 NAS MAC 正确、已开启 Wake-on-LAN，并检查路由器是否阻止广播；可优先使用 NAS 所在网段的广播地址
 - **串口没有输出**：确认使用的是支持数据的 USB 线，并检查设备是否进入了下载模式；短按 RESET/EN 后重试
 - **OTA 失败**：确认上传的是 `fnos_nas_ctl.bin` 而不是整个压缩包或目录；升级期间保持供电
@@ -275,6 +361,7 @@ curl -X POST http://<ESP32_IP>/api/power \
 - [firmware/main/secrets.example.h](firmware/main/secrets.example.h)：本地配置模板
 - [firmware/main/web_page.html](firmware/main/web_page.html)：网页界面
 - [firmware/main/web_server.c](firmware/main/web_server.c)：HTTP API 与 OTA
+- [firmware/main/mqtt_bridge.c](firmware/main/mqtt_bridge.c)：MQTT 远程指令、状态和结果发布
 - [firmware/main/nas_ctl.c](firmware/main/nas_ctl.c)：调度、WOL、SSH 和状态机
 - [setup/hostkeys-to-c.py](setup/hostkeys-to-c.py)：主机密钥数组生成工具
 - [nas-setup-espctl.sh](nas-setup-espctl.sh)：NAS 侧受限账号安装脚本

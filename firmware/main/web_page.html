@@ -296,6 +296,7 @@
       <div class="hero-actions">
         <button type="button" class="btn btn-on" onclick="manual('on')">开机</button>
         <button type="button" class="btn btn-off" onclick="manual('off')">关机</button>
+        <button type="button" class="btn btn-dark-ghost" onclick="fnconnect('on')">开启 FN Connect</button>
         <button type="button" class="btn btn-dark-ghost" onclick="rebootDevice()">重启设备</button>
       </div>
       <div class="msg" id="stMsg" role="status"></div>
@@ -501,6 +502,9 @@ async function api(path, options) {
 function actionText(a) {
   if (a === 'wait_on') return '开机中';
   if (a === 'wait_off') return '关机中';
+  if (a === 'fn_wait_on') return '等待 NAS 上线';
+  if (a === 'fn_on') return '开启 FN Connect';
+  if (a === 'fn_off') return '关闭 FN Connect';
   return '空闲';
 }
 
@@ -930,6 +934,22 @@ async function manual(action) {
       body: JSON.stringify({ action })
     });
     setMsg('stMsg', action === 'on' ? '开机中' : '关机中', 'good');
+    updateStatus();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      setMsg('stMsg', e.message, 'bad');
+    }
+  }
+}
+
+async function fnconnect(action) {
+  try {
+    await api('/api/fnconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action })
+    });
+    setMsg('stMsg', action === 'on' ? '正在开启 FN Connect' : '正在关闭 FN Connect', 'good');
     updateStatus();
   } catch (e) {
     if (e.message !== 'unauthorized') {

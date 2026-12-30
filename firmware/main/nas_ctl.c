@@ -47,15 +47,24 @@ typedef enum {
     ACTION_IDLE = 0,
     ACTION_WAIT_ON,
     ACTION_WAIT_OFF,
+    ACTION_FN_WAIT_ON,
+    ACTION_FN_RUN,
 } action_state_t;
+
+typedef enum {
+    MANUAL_NONE = 0,
+    MANUAL_POWER_ON,
+    MANUAL_POWER_OFF,
+    MANUAL_FN_ON,
+    MANUAL_FN_OFF,
+} manual_action_t;
 
 static const nas_schedule_rule_t s_default_rules[] = NAS_SCHEDULE_RULES;
 static nas_schedule_rule_t s_rules[NAS_MAX_RULES];
 static size_t s_rule_count;
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_rules_changed;
-static volatile bool s_manual_pending;
-static volatile bool s_manual_target;
+static volatile manual_action_t s_manual_action;
 
 static const uint8_t s_allowed_hostkeys[][32] = {
     NAS_HOSTKEY_SHA256_ED25519,
@@ -75,6 +84,7 @@ static int s_offline_streak;
 static bool s_desired_valid;
 static bool s_desired;
 static int64_t s_next_status_log_ms;
+static bool s_fn_enable;
 
 static int64_t now_ms(void)
 {
@@ -402,50 +412,75 @@ static void log_ssh_error(LIBSSH2_SESSION *session, const char *what, int rc)
     event_log_add("%s失败（rc=%d）", what, rc);
 }
 
-static int ssh_shutdown_nas(void)
+typedef struct {
+    int sock;
+    LIBSSH2_SESSION *session;
+    bool session_ready;
+} ssh_conn_t;
+
+static void ssh_connection_close(ssh_conn_t *conn, LIBSSH2_CHANNEL *channel)
 {
-    int sock = -1;
-    LIBSSH2_SESSION *session = NULL;
-    LIBSSH2_CHANNEL *channel = NULL;
-    int rc = -1;
-    bool session_ready = false;
+    if (conn->session != NULL) {
+        libssh2_session_set_timeout(conn->session, 3000);
+        if (channel != NULL) {
+            libssh2_channel_free(channel);
+        }
+        if (conn->session_ready) {
+            libssh2_session_disconnect(conn->session, "bye");
+        }
+        libssh2_session_free(conn->session);
+        conn->session = NULL;
+        conn->session_ready = false;
+    }
+    if (conn->sock >= 0) {
+        close(conn->sock);
+        conn->sock = -1;
+    }
+}
+
+static int ssh_connect_and_auth(ssh_conn_t *conn, const char *user)
+{
+    memset(conn, 0, sizeof(*conn));
+    conn->sock = -1;
 
     if (!s_ssh_ready) {
         ESP_LOGE(TAG, "libssh2 is not initialized");
         return -1;
     }
 
-    sock = tcp_connect_timeout(NAS_IP_ADDR, NAS_SSH_PORT, NAS_SSH_CONNECT_TIMEOUT_MS);
-    if (sock < 0) {
+    conn->sock = tcp_connect_timeout(NAS_IP_ADDR, NAS_SSH_PORT, NAS_SSH_CONNECT_TIMEOUT_MS);
+    if (conn->sock < 0) {
         ESP_LOGW(TAG, "SSH connect to %s:%d failed", NAS_IP_ADDR, NAS_SSH_PORT);
         return -1;
     }
 
-    session = libssh2_session_init();
-    if (session == NULL) {
+    conn->session = libssh2_session_init();
+    if (conn->session == NULL) {
         ESP_LOGE(TAG, "libssh2_session_init failed");
-        goto cleanup;
+        ssh_connection_close(conn, NULL);
+        return -1;
     }
-    libssh2_session_set_blocking(session, 1);
-    libssh2_session_set_timeout(session, NAS_SSH_IO_TIMEOUT_MS);
+    libssh2_session_set_blocking(conn->session, 1);
+    libssh2_session_set_timeout(conn->session, NAS_SSH_IO_TIMEOUT_MS);
 
-    rc = libssh2_session_handshake(session, sock);
+    int rc = libssh2_session_handshake(conn->session, conn->sock);
     if (rc != 0) {
-        log_ssh_error(session, "SSH 握手", rc);
-        goto cleanup;
+        log_ssh_error(conn->session, "SSH 握手", rc);
+        ssh_connection_close(conn, NULL);
+        return -1;
     }
-    session_ready = true;
+    conn->session_ready = true;
 
     size_t hostkey_len = 0;
     int hostkey_type = 0;
-    const char *hostkey = libssh2_session_hostkey(session, &hostkey_len, &hostkey_type);
-    const char *hash = libssh2_hostkey_hash(session, LIBSSH2_HOSTKEY_HASH_SHA256);
+    const char *hostkey = libssh2_session_hostkey(conn->session, &hostkey_len, &hostkey_type);
+    const char *hash = libssh2_hostkey_hash(conn->session, LIBSSH2_HOSTKEY_HASH_SHA256);
     if (hostkey == NULL || hash == NULL ||
         !hostkey_allowed((const uint8_t *)hash)) {
         ESP_LOGE(TAG, "SSH host key verification FAILED (type=%d)", hostkey_type);
         event_log_add("SSH 主机密钥校验失败");
-        rc = -1;
-        goto cleanup;
+        ssh_connection_close(conn, NULL);
+        return -1;
     }
     ESP_LOGI(TAG, "SSH host key verified (type=%d)", hostkey_type);
     event_log_add("SSH 主机密钥校验通过（类型 %d）", hostkey_type);
@@ -453,22 +488,34 @@ static int ssh_shutdown_nas(void)
     const char *privkey = (const char *)esp32_nas_rsa_start;
     const char *pubkey = (const char *)esp32_nas_rsa_pub_start;
     rc = libssh2_userauth_publickey_frommemory(
-        session,
-        NAS_SSH_USER, strlen(NAS_SSH_USER),
+        conn->session,
+        user, strlen(user),
         pubkey, strlen(pubkey),
         privkey, strlen(privkey),
         NULL);
     if (rc != 0) {
-        log_ssh_error(session, "SSH 公钥认证", rc);
-        goto cleanup;
+        log_ssh_error(conn->session, "SSH 公钥认证", rc);
+        ssh_connection_close(conn, NULL);
+        return -1;
     }
     ESP_LOGI(TAG, "SSH auth OK");
     event_log_add("SSH 登录认证成功");
+    return 0;
+}
 
-    channel = libssh2_channel_open_session(session);
+static int ssh_shutdown_nas(void)
+{
+    ssh_conn_t conn;
+    LIBSSH2_CHANNEL *channel = NULL;
+    int rc = -1;
+
+    if (ssh_connect_and_auth(&conn, NAS_SSH_USER) != 0) {
+        return -1;
+    }
+
+    channel = libssh2_channel_open_session(conn.session);
     if (channel == NULL) {
-        log_ssh_error(session, "SSH 打开会话通道", -1);
-        rc = -1;
+        log_ssh_error(conn.session, "SSH 打开会话通道", -1);
         goto cleanup;
     }
 
@@ -478,7 +525,7 @@ static int ssh_shutdown_nas(void)
      */
     rc = libssh2_channel_exec(channel, "poweroff");
     if (rc != 0) {
-        log_ssh_error(session, "SSH 执行关机命令", rc);
+        log_ssh_error(conn.session, "SSH 执行关机命令", rc);
         goto cleanup;
     }
 
@@ -506,19 +553,89 @@ static int ssh_shutdown_nas(void)
     rc = 0;
 
 cleanup:
-    if (session != NULL) {
-        libssh2_session_set_timeout(session, 3000);
-        if (channel != NULL) {
-            libssh2_channel_free(channel);
-        }
-        if (session_ready) {
-            libssh2_session_disconnect(session, "bye");
-        }
-        libssh2_session_free(session);
+    ssh_connection_close(&conn, channel);
+    return rc;
+}
+
+static int ssh_fnconnect_command(bool enable)
+{
+    const char *command = enable ? "fnconnect-on" : "fnconnect-off";
+    ssh_conn_t conn;
+    LIBSSH2_CHANNEL *channel = NULL;
+    char output[192];
+    size_t output_len = 0;
+    int rc = -1;
+
+    output[0] = '\0';
+
+    if (ssh_connect_and_auth(&conn, NAS_FN_SSH_USER) != 0) {
+        return -1;
     }
-    if (sock >= 0) {
-        close(sock);
+
+    channel = libssh2_channel_open_session(conn.session);
+    if (channel == NULL) {
+        log_ssh_error(conn.session, "SSH 打开 FN Connect 会话通道", -1);
+        goto cleanup;
     }
+
+    rc = libssh2_channel_exec(channel, command);
+    if (rc != 0) {
+        log_ssh_error(conn.session, "SSH 执行 FN Connect 命令", rc);
+        goto cleanup;
+    }
+
+    for (;;) {
+        char buf[64];
+        ssize_t n = libssh2_channel_read(channel, buf, sizeof(buf));
+        if (n > 0) {
+            size_t room = sizeof(output) - 1 - output_len;
+            size_t copy = (size_t)n < room ? (size_t)n : room;
+            if (copy > 0) {
+                memcpy(output + output_len, buf, copy);
+                output_len += copy;
+                output[output_len] = '\0';
+            }
+            continue;
+        }
+        if (n == 0) {
+            break;
+        }
+        if (n == LIBSSH2_ERROR_EAGAIN) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        log_ssh_error(conn.session, "SSH 读取 FN Connect 输出", (int)n);
+        goto cleanup;
+    }
+
+    while (output_len > 0 &&
+           (output[output_len - 1] == '\n' || output[output_len - 1] == '\r')) {
+        output[--output_len] = '\0';
+    }
+
+    rc = libssh2_channel_close(channel);
+    if (rc != 0) {
+        log_ssh_error(conn.session, "SSH 关闭 FN Connect 通道", rc);
+        goto cleanup;
+    }
+
+    int exit_code = libssh2_channel_get_exit_status(channel);
+    if (exit_code != 0) {
+        ESP_LOGE(TAG, "FN Connect SSH command failed (exit=%d): %s",
+                 exit_code, output);
+        event_log_add("FN Connect %s失败（exit=%d）%s",
+                      enable ? "开启" : "关闭", exit_code, output);
+        rc = -1;
+        goto cleanup;
+    }
+
+    ESP_LOGI(TAG, "FN Connect SSH command ok: %s", output);
+    event_log_add("FN Connect %s成功：%s", enable ? "开启" : "关闭",
+                  output_len > 0 ? output : "ok");
+    rc = 0;
+
+cleanup:
+    ssh_connection_close(&conn, channel);
     return rc;
 }
 
@@ -553,16 +670,66 @@ static void start_action(bool want_on)
     }
 }
 
+static void start_fnconnect(bool enable)
+{
+    /* Called only while Wi-Fi is connected, so this probe is meaningful. */
+    bool actual_online = probe_online_now();
+
+    s_fn_enable = enable;
+    s_action_attempts = 0;
+    s_next_attempt_ms = 0;
+
+    if (!enable) {
+        if (!actual_online) {
+            s_action = ACTION_IDLE;
+            ESP_LOGI(TAG, "NAS is offline; FN Connect is already unavailable");
+            event_log_add("NAS 离线，无需关闭 FN Connect");
+            return;
+        }
+        s_action = ACTION_FN_RUN;
+        s_action_deadline_ms = now_ms() + NAS_FNCONNECT_TIMEOUT_MS;
+        ESP_LOGI(TAG, "FN Connect disable action started");
+        event_log_add("开始关闭 FN Connect");
+        return;
+    }
+
+    if (actual_online) {
+        s_action = ACTION_FN_RUN;
+        s_action_deadline_ms = now_ms() + NAS_FNCONNECT_TIMEOUT_MS;
+        ESP_LOGI(TAG, "FN Connect enable action started");
+        event_log_add("开始开启 FN Connect");
+    } else {
+        s_action = ACTION_FN_WAIT_ON;
+        s_action_deadline_ms = now_ms() + NAS_ACTION_ON_TIMEOUT_MS;
+        ESP_LOGI(TAG, "FN Connect enable action: waking NAS first");
+        event_log_add("开始开启 FN Connect（先唤醒 NAS）");
+    }
+}
+
 static void action_tick(int64_t now)
 {
     if (s_action == ACTION_IDLE) {
         return;
     }
     if (now >= s_action_deadline_ms) {
-        ESP_LOGE(TAG, "%s action timed out",
-                 s_action == ACTION_WAIT_ON ? "Power-ON" : "Power-OFF");
-        event_log_add("%s超时",
-                      s_action == ACTION_WAIT_ON ? "开机" : "关机");
+        const char *label;
+        switch (s_action) {
+        case ACTION_WAIT_ON:
+            label = "开机";
+            break;
+        case ACTION_WAIT_OFF:
+            label = "关机";
+            break;
+        case ACTION_FN_WAIT_ON:
+        case ACTION_FN_RUN:
+            label = s_fn_enable ? "开启 FN Connect" : "关闭 FN Connect";
+            break;
+        default:
+            label = "操作";
+            break;
+        }
+        ESP_LOGE(TAG, "%s action timed out", label);
+        event_log_add("%s超时", label);
         s_action = ACTION_IDLE;
         return;
     }
@@ -597,6 +764,52 @@ static void action_tick(int64_t now)
             }
             s_next_attempt_ms = now + NAS_SSH_RETRY_INTERVAL_MS;
         }
+    } else if (s_action == ACTION_FN_WAIT_ON) {
+        if (s_online) {
+            ESP_LOGI(TAG, "NAS is online; running FN Connect enable");
+            s_action = ACTION_FN_RUN;
+            s_action_deadline_ms = now + NAS_FNCONNECT_TIMEOUT_MS;
+            s_action_attempts = 0;
+            s_next_attempt_ms = 0;
+            return;
+        }
+        if (now >= s_next_attempt_ms) {
+            if (wifi_mgr_is_connected()) {
+                send_wol_packets();
+                s_action_attempts++;
+            }
+            s_next_attempt_ms = now + NAS_WOL_RETRY_INTERVAL_MS;
+        }
+    } else if (s_action == ACTION_FN_RUN) {
+        if (!s_online) {
+            if (s_fn_enable) {
+                ESP_LOGW(TAG, "NAS went offline; waiting before enabling FN Connect");
+                event_log_add("NAS 已离线，等待重新上线后开启 FN Connect");
+                s_action = ACTION_FN_WAIT_ON;
+                s_action_deadline_ms = now + NAS_ACTION_ON_TIMEOUT_MS;
+                s_action_attempts = 0;
+                s_next_attempt_ms = 0;
+            } else {
+                ESP_LOGI(TAG, "NAS offline; FN Connect disable complete");
+                event_log_add("NAS 已离线，无需关闭 FN Connect");
+                s_action = ACTION_IDLE;
+            }
+            return;
+        }
+        if (now >= s_next_attempt_ms) {
+            if (wifi_mgr_is_connected()) {
+                ESP_LOGI(TAG, "Requesting FN Connect %s over SSH (attempt %d)",
+                         s_fn_enable ? "enable" : "disable", s_action_attempts + 1);
+                if (ssh_fnconnect_command(s_fn_enable) == 0) {
+                    ESP_LOGI(TAG, "FN Connect %s action complete",
+                             s_fn_enable ? "enable" : "disable");
+                    s_action = ACTION_IDLE;
+                    return;
+                }
+                s_action_attempts++;
+            }
+            s_next_attempt_ms = now + NAS_SSH_RETRY_INTERVAL_MS;
+        }
     }
 }
 
@@ -611,15 +824,13 @@ static void log_status(void)
         }
     }
 
-    const char *action = s_action == ACTION_IDLE ? "idle"
-                       : s_action == ACTION_WAIT_ON ? "wait_on" : "wait_off";
     ESP_LOGI(TAG, "status: %s wifi=%s(%s) time_valid=%s nas=%s desired=%s action=%s",
              timebuf,
              wifi_mgr_is_connected() ? "up" : "down", wifi_mgr_ip_str(),
              time_sync_is_valid() ? "yes" : "no",
              s_online ? "online" : "offline",
              s_desired_valid ? (s_desired ? "ON" : "OFF") : "?",
-             action);
+             nas_ctl_action_str());
 }
 
 void nas_ctl_init(void)
@@ -633,8 +844,8 @@ void nas_ctl_init(void)
     }
     rules_load_nvs();
     s_rules_changed = false;
-    s_manual_pending = false;
-    s_manual_target = false;
+    s_manual_action = MANUAL_NONE;
+    s_fn_enable = true;
     s_action = ACTION_IDLE;
     s_next_probe_ms = 0;
     s_next_status_log_ms = now_ms() + NAS_STATUS_LOG_INTERVAL_MS;
@@ -647,20 +858,36 @@ void nas_ctl_tick(void)
     bool time_valid = time_sync_is_valid();
 
     /* A web/API manual request is handed to the controller task. */
-    bool manual_pending = false;
-    bool manual_on = false;
+    manual_action_t manual = MANUAL_NONE;
     taskENTER_CRITICAL(&s_state_lock);
-    if (s_manual_pending) {
-        manual_pending = true;
-        manual_on = s_manual_target;
-        s_manual_pending = false;
+    if (s_manual_action != MANUAL_NONE) {
+        manual = s_manual_action;
+        s_manual_action = MANUAL_NONE;
     }
     taskEXIT_CRITICAL(&s_state_lock);
 
-    if (manual_pending && wifi_up) {
+    if (manual != MANUAL_NONE && wifi_up) {
         if (s_action == ACTION_IDLE) {
-            event_log_add("收到手动%s请求", manual_on ? "开机" : "关机");
-            start_action(manual_on);
+            switch (manual) {
+            case MANUAL_POWER_ON:
+                event_log_add("收到手动开机请求");
+                start_action(true);
+                break;
+            case MANUAL_POWER_OFF:
+                event_log_add("收到手动关机请求");
+                start_action(false);
+                break;
+            case MANUAL_FN_ON:
+                event_log_add("收到开启 FN Connect 请求");
+                start_fnconnect(true);
+                break;
+            case MANUAL_FN_OFF:
+                event_log_add("收到关闭 FN Connect 请求");
+                start_fnconnect(false);
+                break;
+            default:
+                break;
+            }
         } else {
             event_log_add("手动操作被忽略（当前有动作在执行）");
         }
@@ -758,6 +985,10 @@ const char *nas_ctl_action_str(void)
         return "wait_on";
     case ACTION_WAIT_OFF:
         return "wait_off";
+    case ACTION_FN_WAIT_ON:
+        return "fn_wait_on";
+    case ACTION_FN_RUN:
+        return s_fn_enable ? "fn_on" : "fn_off";
     default:
         return "idle";
     }
@@ -801,7 +1032,7 @@ esp_err_t nas_ctl_set_rules(const nas_schedule_rule_t *rules, size_t count)
     return ESP_OK;
 }
 
-esp_err_t nas_ctl_request_power(bool on)
+static esp_err_t queue_manual_action(manual_action_t action)
 {
     if (!wifi_mgr_is_connected()) {
         return ESP_ERR_INVALID_STATE;
@@ -809,12 +1040,21 @@ esp_err_t nas_ctl_request_power(bool on)
 
     esp_err_t result = ESP_OK;
     taskENTER_CRITICAL(&s_state_lock);
-    if (s_action != ACTION_IDLE || s_manual_pending) {
+    if (s_action != ACTION_IDLE || s_manual_action != MANUAL_NONE) {
         result = ESP_ERR_INVALID_STATE;
     } else {
-        s_manual_target = on;
-        s_manual_pending = true;
+        s_manual_action = action;
     }
     taskEXIT_CRITICAL(&s_state_lock);
     return result;
+}
+
+esp_err_t nas_ctl_request_power(bool on)
+{
+    return queue_manual_action(on ? MANUAL_POWER_ON : MANUAL_POWER_OFF);
+}
+
+esp_err_t nas_ctl_request_fnconnect(bool on)
+{
+    return queue_manual_action(on ? MANUAL_FN_ON : MANUAL_FN_OFF);
 }

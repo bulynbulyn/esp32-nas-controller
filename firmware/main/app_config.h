@@ -16,6 +16,9 @@
 #ifndef NAS_SSH_USER
 #define NAS_SSH_USER             "espctl"
 #endif
+#ifndef NAS_FN_SSH_USER
+#define NAS_FN_SSH_USER          "espfn"
+#endif
 #ifndef NAS_MAC_BYTES
 #define NAS_MAC_BYTES            { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }
 #endif
@@ -25,10 +28,26 @@
 
 /* ---------------- device / web ---------------- */
 #define DEVICE_HOSTNAME          "fnos-nas-ctl"
-#define FW_VERSION               "0.2.0"
+#define FW_VERSION               "0.3.0"
 #define WEB_SERVER_PORT          80
 #define WEB_SCHEDULE_BODY_MAX    4096
 #define NAS_MAX_RULES            16
+
+/* ---------------- MQTT remote trigger (optional) ----------------
+ * Define MQTT_BROKER_URI in main/secrets.h to enable; use mqtts:// in
+ * production so the command token and credentials are encrypted.
+ * MQTT_CMD_TOKEN must also be defined (non-empty) and is required in every
+ * command payload.
+ */
+#ifndef MQTT_TOPIC_PREFIX
+#define MQTT_TOPIC_PREFIX        "fnos-nas-ctl"
+#endif
+#ifndef MQTT_CMD_TOKEN
+#define MQTT_CMD_TOKEN           ""
+#endif
+#ifndef MQTT_STATUS_INTERVAL_MS
+#define MQTT_STATUS_INTERVAL_MS  30000
+#endif
 
 /* ---------------- time ---------------- */
 #define TIMEZONE_POSIX           "CST-8"
@@ -96,6 +115,7 @@ typedef struct {
 #define NAS_OFFLINE_CONFIRM_COUNT    2
 #define NAS_ACTION_ON_TIMEOUT_MS     (10 * 60 * 1000)
 #define NAS_ACTION_OFF_TIMEOUT_MS    (5 * 60 * 1000)
+#define NAS_FNCONNECT_TIMEOUT_MS     (5 * 60 * 1000)
 #define NAS_WOL_RETRY_INTERVAL_MS    60000
 #define NAS_SSH_RETRY_INTERVAL_MS    60000
 #define NAS_STATUS_LOG_INTERVAL_MS   (5 * 60 * 1000)

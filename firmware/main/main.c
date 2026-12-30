@@ -16,6 +16,7 @@
 
 #include "app_config.h"
 #include "event_log.h"
+#include "mqtt_bridge.h"
 #include "nas_ctl.h"
 #include "time_sync.h"
 #include "web_server.h"
@@ -94,6 +95,7 @@ void app_main(void)
              NAS_IP_ADDR, NAS_SSH_PORT);
 
     bool web_started = false;
+    bool mqtt_started = false;
     bool ota_valid_checked = false;
     int64_t next_led_ms = 0;
     while (1) {
@@ -107,6 +109,11 @@ void app_main(void)
                     event_log_add("网页服务已就绪：http://%s/", wifi_mgr_ip_str());
                 }
             }
+            if (!mqtt_started) {
+                if (mqtt_bridge_start() == ESP_OK) {
+                    mqtt_started = true;
+                }
+            }
             if (!ota_valid_checked && time_sync_is_valid()) {
                 mark_ota_image_valid_if_pending();
                 ota_valid_checked = true;
@@ -114,6 +121,7 @@ void app_main(void)
         }
         nas_ctl_tick();
         web_server_tick();
+        mqtt_bridge_tick();
 
         int64_t now = esp_timer_get_time() / 1000;
         if (now >= next_led_ms) {

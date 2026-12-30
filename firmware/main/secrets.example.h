@@ -16,6 +16,8 @@
 #define NAS_IP_ADDR "192.168.1.100"
 #define NAS_SSH_PORT 22
 #define NAS_SSH_USER "espctl"
+/* Restricted account for FN Connect start/stop/status, created by nas-setup-espctl.sh. */
+#define NAS_FN_SSH_USER "espfn"
 
 /* NAS network interface MAC address, used for Wake-on-LAN. */
 #define NAS_MAC_BYTES { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }
@@ -31,4 +33,19 @@
  *
  * Do not paste real host keys into this example file. Key types not present
  * on your NAS fall back to the intentionally invalid zero defaults.
+ */
+
+/* ---------------- MQTT remote trigger (optional) ----------------
+ * Uncomment and fill in to receive commands through an MQTT broker.
+ * Use mqtts:// (TLS) in production and a broker/ACL you control. Command
+ * payloads must include MQTT_CMD_TOKEN, for example:
+ *   {"token":"<MQTT_CMD_TOKEN>","action":"fnconnect_on"}
+ * Generate the token with: openssl rand -hex 24
+ * Use a unique topic prefix such as "fnos-nas-ctl/<random>".
+ *
+ * #define MQTT_BROKER_URI "mqtts://broker.example.com:8883"
+ * #define MQTT_USERNAME "device-user"
+ * #define MQTT_PASSWORD "broker-password"
+ * #define MQTT_TOPIC_PREFIX "fnos-nas-ctl/change-me"
+ * #define MQTT_CMD_TOKEN "change-me-to-a-long-random-token"
  */
