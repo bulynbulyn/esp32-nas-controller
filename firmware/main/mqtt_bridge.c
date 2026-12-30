@@ -7,7 +7,6 @@
 #include <time.h>
 
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 
 #include "cJSON.h"
 #include "esp_log.h"
@@ -40,7 +39,6 @@ void mqtt_bridge_tick(void)
 #define TAG "mqtt"
 #define MQTT_TOPIC_LEN          160
 #define MQTT_RX_BUF_LEN         512
-#define MQTT_RESULT_QUEUE_LEN   6
 #define MQTT_RESULT_MSG_LEN     96
 
 typedef struct {
@@ -66,7 +64,6 @@ typedef enum {
 } mqtt_command_t;
 
 static esp_mqtt_client_handle_t s_client;
-static QueueHandle_t s_result_queue;
 static bool s_started;
 static volatile bool s_connected;
 static volatile bool s_force_status;
@@ -149,17 +146,16 @@ static mqtt_command_t parse_action(const char *action)
     return CMD_UNKNOWN;
 }
 
-static void queue_result(bool ok, const char *action, const char *message)
+static void publish_result(const mqtt_result_t *result);
+
+static void send_result(bool ok, const char *action, const char *message)
 {
-    if (s_result_queue == NULL) {
-        return;
-    }
     mqtt_result_t result;
     memset(&result, 0, sizeof(result));
     result.ok = ok;
     snprintf(result.action, sizeof(result.action), "%s", action != NULL ? action : "");
     snprintf(result.message, sizeof(result.message), "%s", message != NULL ? message : "");
-    xQueueSend(s_result_queue, &result, 0);
+    publish_result(&result);
 }
 
 static void handle_command(char *payload, size_t len)
@@ -174,7 +170,7 @@ static void handle_command(char *payload, size_t len)
     if (payload[0] == '{') {
         cJSON *root = cJSON_Parse(payload);
         if (root == NULL) {
-            queue_result(false, "", "invalid json");
+            send_result(false, "", "invalid json");
             return;
         }
         cJSON *j_action = cJSON_GetObjectItemCaseSensitive(root, "action");
@@ -218,27 +214,27 @@ static void handle_command(char *payload, size_t len)
     }
 
     if (!parsed) {
-        queue_result(false, action, "expected action and token");
+        send_result(false, action, "expected action and token");
         return;
     }
     if (!token_matches(token)) {
         ESP_LOGW(TAG, "command rejected: invalid token");
-        queue_result(false, action, "invalid token");
+        send_result(false, action, "invalid token");
         return;
     }
 
     mqtt_command_t command = parse_action(action);
     if (command == CMD_UNKNOWN) {
-        queue_result(false, action, "unknown action");
+        send_result(false, action, "unknown action");
         return;
     }
     if (command == CMD_STATUS) {
         s_force_status = true;
-        queue_result(true, action, "status queued");
+        send_result(true, action, "status queued");
         return;
     }
     if (command == CMD_HOLD_ON && (hours < 1 || hours > 168)) {
-        queue_result(false, action, "hours must be 1..168");
+        send_result(false, action, "hours must be 1..168");
         return;
     }
 
@@ -293,13 +289,13 @@ static void handle_command(char *payload, size_t len)
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "command accepted: %s", action);
         event_log_add("收到 MQTT 指令：%s", action);
-        queue_result(true, action, immediate ? "updated" : "queued");
+        send_result(true, action, immediate ? "updated" : "queued");
         if (immediate) {
             s_force_status = true;
         }
     } else {
         ESP_LOGW(TAG, "command rejected (busy or unavailable): %s", action);
-        queue_result(false, action,
+        send_result(false, action,
                      command == CMD_CANCEL_OFF ? "no pending manual power-off"
                                                : "rejected: busy or unavailable");
     }
@@ -338,7 +334,7 @@ static void handle_mqtt_data(esp_mqtt_event_handle_t event)
         return;
     }
     if (s_rx_overflow) {
-        queue_result(false, "", "payload too long");
+        send_result(false, "", "payload too long");
     } else if (s_rx_len > 0) {
         handle_command(s_rx_buf, s_rx_len);
     }
@@ -521,13 +517,6 @@ esp_err_t mqtt_bridge_start(void)
         ESP_LOGE(TAG, "MQTT topic prefix is too long");
         return ESP_ERR_INVALID_ARG;
     }
-    if (s_result_queue == NULL) {
-        s_result_queue = xQueueCreate(MQTT_RESULT_QUEUE_LEN, sizeof(mqtt_result_t));
-        if (s_result_queue == NULL) {
-            return ESP_ERR_NO_MEM;
-        }
-    }
-
     uint8_t mac[6] = { 0 };
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_client_id, sizeof(s_client_id), "fnos-nas-ctl-%02x%02x%02x",
@@ -596,12 +585,6 @@ void mqtt_bridge_tick(void)
 
     if (!s_connected) {
         return;
-    }
-
-    mqtt_result_t result;
-    while (s_result_queue != NULL &&
-           xQueueReceive(s_result_queue, &result, 0) == pdTRUE) {
-        publish_result(&result);
     }
 
     char signature[sizeof(s_last_signature)];

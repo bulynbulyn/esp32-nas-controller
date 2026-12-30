@@ -4,7 +4,7 @@
 
 - **开机**：发送 Wake-on-LAN 魔术包
 - **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令；手动关机先进入 30 秒倒计时，可取消
-- **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect 服务；NAS 关机时会先自动 WOL
+- **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect；NAS 关机时会先自动 WOL
 - **MQTT 远程触发**：通过公网或自建 MQTT Broker 远程下发开机、关机、开启/关闭 FN Connect 指令，并回传状态
 - **米家 / 小爱同学（可选）**：通过巴法云把 NAS 开关机、FN Connect 变成米家开关，支持小爱语音控制
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
@@ -165,6 +165,9 @@ ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
   `fnconnect-on`、`fnconnect-off`、`fnconnect-status`
 - 把公钥写入两个用户的 `/home/<用户>/.ssh/authorized_keys`，加上 `restrict` 和强制命令限制
 - 安装 `/usr/local/sbin/espfn-dispatch`、`/usr/local/sbin/espfn-ctl`，并写入对应的 sudoers 白名单
+- FN Connect 的开关状态保存在本地 PostgreSQL 数据库 `trim_connect` 的 `system` 表里
+  （`key='trim_connect'`，值为 `open`/`closed`）；帮助脚本会更新该字段并重启常驻的
+  `trim_connect.service`
 - `--test` 模式下两个账号登录都只执行 `/bin/echo ssh-ok`
 
 先用 `--test` 验证两个账号的公钥登录：
@@ -185,9 +188,12 @@ ssh -p <NAS_SSH_PORT> -t <管理者账号>@<NAS_IP_ADDR> \
 
 > 切到正式模式后，用这个密钥登录会直接触发 NAS 关机，不要再把上面的 `ssh -T ...` 命令当作无影响的测试来执行。
 
-> 正式模式下 `espfn` 不带命令登录只会输出 FN Connect 服务状态，不会开关服务。FN Connect 服务的
-> systemd 单元名会随 fnOS 版本变化，脚本会自动探测 `fn-connect`、`trim_connect` 等常见名称；如未找到，
-> 可在 NAS 的 `/etc/espfn-ctl.conf` 中显式设置 `FNCONNECT_UNIT=...`。
+> 正式模式下 `espfn` 不带命令登录只会输出 FN Connect 状态，不会开关服务。`trim_connect.service`
+> 是一直运行的，`systemctl start/stop` 并不等于 FN Connect 开关；脚本通过 `trim_connect` 数据库字段控制，
+> 再重启服务让远程隧道读取新状态。systemd 单元名会随 fnOS 版本变化，脚本会自动探测 `fn-connect`、
+> `trim_connect` 等常见名称；如未找到，可在 NAS 的 `/etc/espfn-ctl.conf` 中显式设置 `FNCONNECT_UNIT=...`。
+> 数据库字段属于 fnOS 内部实现，升级系统后请先用 `fnconnect-status` 验证；表结构变化时脚本会报错，
+> 也可在 `/etc/espfn-ctl.conf` 中调整 `FNCONNECT_DB`/`FNCONNECT_KEY`。
 
 > 从旧版本升级时，重新执行一次不带 `--test` 的脚本即可补建 `espfn` 账号和 FN Connect 帮助脚本；
 > `espctl` 的关机行为保持不变。
@@ -434,6 +440,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - 建议给 ESP32 在路由器中固定 IP，并通过防火墙限制只有你能访问它
 - 若不小心把凭据提交到 Git，立即更换 Wi-Fi 密码、Web Token 和 SSH 密钥，并清理 Git 历史
 - 在 NAS 上只开放受限账号（`espctl` 关机、`espfn` 控制 FN Connect），不要把管理员账号或 shell 权限交给 ESP32
+- 飞牛 FN Connect 开关目前依赖本地 PostgreSQL 的 `trim_connect` 数据库字段，属于非公开实现；升级 fnOS 后先验证 `fnconnect-status` 和实际开关效果，必要时更新帮助脚本
 - MQTT 凭证、主题前缀和 `MQTT_CMD_TOKEN` 会编译进固件；务必使用 `mqtts://`，为 Broker 启用认证/ACL，限制只有你的设备能发布 `<prefix>/cmd`。公共 Broker 上不要使用容易猜到的主题或令牌，泄露后立即更换并重新编译/OTA
 - 巴法云 `BEMFA_UID` 相当于该平台的私钥，`BEMFA_TOPIC_*` 决定谁能向对应主题下发指令；它们都会编译进固件，不要提交、分享或回显。该桥接默认启用 TLS，但数据仍会经过第三方云服务，请按需要决定是否启用
 - FN Connect 开启后 NAS 会暴露远程访问入口，不需要时及时关闭
@@ -444,7 +451,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - **`.local` 地址打不开**：确认系统支持 mDNS（Windows/Android/iOS/macOS 通常支持，部分 Windows 环境需要 Bonjour）；也可直接用 IP 访问
 - **SSH 主机密钥校验失败**：重新执行 `ssh-keyscan` 和 `setup/hostkeys-to-c.py`，更新 `secrets.h` 中对应的 `NAS_HOSTKEY_SHA256_*`
 - **公钥认证失败**：确认 `firmware/main/esp32_nas_rsa.pub` 已写入 NAS 的 `authorized_keys`，且 `secrets.h` 的 `NAS_SSH_USER` 与 NAS 用户一致
-- **FN Connect 操作失败**：确认已用新版 `nas-setup-espctl.sh` 创建 `espfn` 账号并完成正式模式安装；在 NAS 上执行 `systemctl list-unit-files | grep -iE 'fn|trim'` 确认服务名，必要时在 `/etc/espfn-ctl.conf` 设置 `FNCONNECT_UNIT=`
+- **FN Connect 操作失败**：确认已用新版 `nas-setup-espctl.sh` 创建 `espfn` 账号并完成正式模式安装；用 `espfn` 登录查看 `fnconnect-status` 的状态值。飞牛开关存在 `trim_connect` 库的 `system` 表，`systemctl` 不能开关 FN Connect；升级 fnOS 后如字段或服务名变化，检查 `systemctl list-unit-files | grep -iE 'fn|trim'` 与数据库结构，必要时在 `/etc/espfn-ctl.conf` 设置 `FNCONNECT_UNIT`、`FNCONNECT_DB` 或 `FNCONNECT_KEY`
 - **MQTT 连不上 Broker**：检查 `MQTT_BROKER_URI`、用户名/密码、`mqtts://` 端口和 DNS；公共 Broker 需要设备能访问公网 8883 端口
 - **MQTT 指令没有执行**：确认发布到了 `<prefix>/cmd`，payload 中 `token` 与 `MQTT_CMD_TOKEN` 一致，并查看 `<prefix>/result` 和事件记录；设备正在执行其他动作时会拒绝新指令
 - **米家里看不到巴法云设备**：确认主题创建在巴法云 **MQTT 设备云**，协议选 MQTT、消息格式选字符串，主题名以 `006` 结尾；确认已把巴法云账号绑定到米家“其他平台设备”，并在主题设置里填了昵称
