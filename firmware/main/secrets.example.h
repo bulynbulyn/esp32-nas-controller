@@ -49,3 +49,22 @@
  * #define MQTT_TOPIC_PREFIX "fnos-nas-ctl/change-me"
  * #define MQTT_CMD_TOKEN "change-me-to-a-long-random-token"
  */
+
+/* ---------------- Bemfa / Mi Home / Xiao Ai (optional) ----------------
+ * Create topics in Bemfa's MQTT device cloud first (not the TCP cloud).
+ * Each topic must be an MQTT topic with string messages and a name ending
+ * in 006 (switch), for example "nas_power006" and "nas_fn006"; the topic
+ * nickname becomes the device name shown to Xiao Ai.
+ *
+ * BEMFA_TOPIC_POWER maps "on"/"off" to NAS power on/off.
+ * BEMFA_TOPIC_FN maps "on"/"off" to FN Connect on/off (optional).
+ *
+ * BEMFA_USE_TLS defaults to 1 (TLS on port 9503). Set it to 0 only if the
+ * TLS port is unreachable. The UID is the private key from the Bemfa
+ * console; do not commit or share it.
+ *
+ * #define BEMFA_UID "your-bemfa-uid"
+ * #define BEMFA_TOPIC_POWER "nas_power006"
+ * #define BEMFA_TOPIC_FN "nas_fn006"
+ * #define BEMFA_USE_TLS 1
+ */

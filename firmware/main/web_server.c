@@ -19,6 +19,7 @@
 #include "cJSON.h"
 
 #include "app_config.h"
+#include "bemfa_bridge.h"
 #include "event_log.h"
 #include "nas_ctl.h"
 #include "time_sync.h"
@@ -214,6 +215,8 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "ip", wifi_mgr_ip_str());
     cJSON_AddStringToObject(root, "hostname", DEVICE_HOSTNAME);
     cJSON_AddNumberToObject(root, "rssi", wifi_mgr_get_rssi());
+    cJSON_AddBoolToObject(root, "bemfa_enabled", bemfa_bridge_is_enabled());
+    cJSON_AddBoolToObject(root, "bemfa_connected", bemfa_bridge_is_connected());
     cJSON_AddBoolToObject(root, "nas_online", nas_ctl_is_online());
     cJSON_AddStringToObject(root, "desired",
                             !desired_valid ? "unknown" : (desired ? "on" : "off"));

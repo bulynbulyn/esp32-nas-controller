@@ -6,6 +6,7 @@
 - **关机**：通过 SSH 公钥登录 NAS，执行受限的关机命令；手动关机先进入 30 秒倒计时，可取消
 - **FN Connect**：通过独立的受限 SSH 账号开启/关闭 FN Connect 服务；NAS 关机时会先自动 WOL
 - **MQTT 远程触发**：通过公网或自建 MQTT Broker 远程下发开机、关机、开启/关闭 FN Connect 指令，并回传状态
+- **米家 / 小爱同学（可选）**：通过巴法云把 NAS 开关机、FN Connect 变成米家开关，支持小爱语音控制
 - **定时任务**：按星期和时间自动开关机，规则保存在 NVS，重启/OTA 不丢
 - **临时调整与下次动作预告**：不改已保存的日程，临时跳过下一次关机、保持开机 1/4/8 小时或暂停日程；首页显示下次动作和倒计时
 - **局域网 Web 管理页**：状态、手动开关机、定时任务、OTA、事件记录（中文日志）
@@ -44,7 +45,7 @@
 │   └── main/
 │       ├── app_config.h         # 通用默认配置（可被 secrets.h 覆盖）
 │       ├── secrets.example.h    # 本地配置模板，复制成 secrets.h 后填写
-│       ├── main.c / nas_ctl.c / mqtt_bridge.c / web_server.c / ...
+│       ├── main.c / nas_ctl.c / mqtt_bridge.c / bemfa_bridge.c / web_server.c / ...
 │       └── web_page.html        # 内嵌的网页界面
 └── setup/
     ├── build-firmware.sh
@@ -355,6 +356,53 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 
 > 如临时使用公共测试 Broker（例如 `mqtts://broker.emqx.io:8883`），请配合随机主题前缀和随机指令令牌，仅用于快速验证；长期使用建议换成自建或受 ACL 保护的 Broker。
 
+## 米家 / 小爱同学接入（可选，巴法云）
+
+固件可以通过 [巴法云](https://cloud.bemfa.com/) 接入米家 App 和小爱同学。ESP32 与巴法云的
+**MQTT 设备云**保持长连接，巴法云再把主题同步为米家开关；固件不直接连接米家云端。该功能默认关闭，
+不配置时不影响其他功能。
+
+### 1. 在巴法云创建主题
+
+1. 注册并登录巴法云，在控制台获取 **私钥（UID）**。
+2. 进入 **MQTT 设备云**（不是 TCP 设备云），创建主题：
+   - 主题名只使用字母、数字或下划线，以 `006` 结尾，例如 `nas_power006`、`nas_fn006`；
+   - 主题类型选 **MQTT**，消息格式选 **字符串**（不要用 JSON 主题）；
+   - 记下主题本身（不是昵称）；小爱里使用的设备名由“昵称”决定，例如“NAS 电源”。
+3. 在米家 App 绑定巴法云：米家 App → 我的 → 其他平台设备 → 添加 → 巴法 → 输入巴法云账号。
+   绑定后以 `006` 结尾的主题会自动同步成开关。
+
+> 本固件使用的是巴法云的 MQTT 设备云；在 TCP 设备云创建的主题不能用于这里。
+
+### 2. 配置固件
+
+在 `firmware/main/secrets.h` 中追加（没有配置的项保持注释即可）：
+
+```c
+#define BEMFA_UID "你的巴法云私钥(UID)"
+#define BEMFA_TOPIC_POWER "nas_power006"   /* NAS 开关机 */
+#define BEMFA_TOPIC_FN "nas_fn006"         /* 可选：FN Connect 开关 */
+```
+
+- 至少配置 `BEMFA_TOPIC_POWER`、`BEMFA_TOPIC_FN` 之一；两个都配置时必须不同。
+- `BEMFA_UID` 必须非空。主题名长度 4–64，只能包含字母、数字、下划线，且必须以 `006` 结尾；
+  配置不合法时串口会输出 `bemfa` 错误日志，该功能保持关闭，其他功能不受影响。
+- 默认使用 TLS 连接 `bemfa.com:9503` 并校验证书。如果所在网络无法访问 9503，可在 `secrets.h`
+  中临时加 `#define BEMFA_USE_TLS 0` 改用 9501 明文端口，但不推荐。
+- 重新编译并烧录，或通过网页 OTA 升级。启动后串口会输出 `bemfa: bridge started ...`；
+  `/api/status` 中也可以查看 `bemfa_enabled`、`bemfa_connected`。
+
+### 3. 使用
+
+- 对小爱说“**打开 NAS 电源**”/“**关闭 NAS 电源**”，或在米家 App 里操作同名开关。
+  - 开：发起 WOL 开机；关：发起手动关机（30 秒倒计时，可像网页操作一样取消）。
+  - 指令与网页/API/MQTT 共用动作状态机，已有动作在执行时新指令会被忽略并记入事件记录。
+- 配置了 `BEMFA_TOPIC_FN` 后，还可以用 FN Connect 开关（如“打开 NAS FN Connect”）。
+  `on` 会开启 FN Connect（NAS 离线时先唤醒），`off` 会关闭 FN Connect。
+- 电源开关的真实通断状态会通过 `<topic>/up` 回写到巴法云。NAS 开机过程中最多 3 分钟内不回写
+  “离线”，避免米家开关在启动期间来回弹；超过 3 分钟仍离线则回写 `off`。
+- FN Connect 主题只接收开关指令，固件目前没有可靠的服务状态来源，因此不主动回写该主题状态。
+
 ## 行为说明
 
 - 状态检测：TCP 连接 NAS 的 SSH 端口，连续 2 次失败后判定离线
@@ -362,6 +410,8 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - 关机：SSH 公钥认证后执行 NAS 上的受限命令；5 分钟未离线则重试，不会强制断电
 - FN Connect：NAS 离线时先按开机流程 WOL，上线后通过 `espfn` 账号执行 `fnconnect-on/off`；SSH 失败每 60 秒重试，5 分钟未成功则超时
 - MQTT：断线自动重连；指令必须携带 `MQTT_CMD_TOKEN` 且不会执行 retained 指令；状态主题 retained 发布，指令受理结果发布到 `result`
+- 巴法云：MQTT over TLS 长连接，断线自动重连；收到 `on`/`off` 后复用动作状态机；只订阅配置的 `006` 主题，
+  忽略 retained 指令；NAS 开关状态变化通过 `<topic>/up` 回写，开机宽限期为 3 分钟
 - 临时调整：不改动已保存的日程；跳过下次关机只生效一次；保持开机期间跳过定时关机，到期后按日程校准；暂停期间跳过自动日程，恢复后立即校准；状态保存在 NVS
 - 手动关机（网页/API/MQTT 的 `off`）先倒计时 30 秒（`NAS_MANUAL_OFF_DELAY_MS` 可调），期间可通过网页或 `cancel_off` 取消；定时任务关机立即执行
 - 手动操作不修改时间表；下一次规则触发后会重新按时间表校准
@@ -382,6 +432,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - 若不小心把凭据提交到 Git，立即更换 Wi-Fi 密码、Web Token 和 SSH 密钥，并清理 Git 历史
 - 在 NAS 上只开放受限账号（`espctl` 关机、`espfn` 控制 FN Connect），不要把管理员账号或 shell 权限交给 ESP32
 - MQTT 凭证、主题前缀和 `MQTT_CMD_TOKEN` 会编译进固件；务必使用 `mqtts://`，为 Broker 启用认证/ACL，限制只有你的设备能发布 `<prefix>/cmd`。公共 Broker 上不要使用容易猜到的主题或令牌，泄露后立即更换并重新编译/OTA
+- 巴法云 `BEMFA_UID` 相当于该平台的私钥，`BEMFA_TOPIC_*` 决定谁能向对应主题下发指令；它们都会编译进固件，不要提交、分享或回显。该桥接默认启用 TLS，但数据仍会经过第三方云服务，请按需要决定是否启用
 - FN Connect 开启后 NAS 会暴露远程访问入口，不需要时及时关闭
 
 ## 常见问题
@@ -393,6 +444,9 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - **FN Connect 操作失败**：确认已用新版 `nas-setup-espctl.sh` 创建 `espfn` 账号并完成正式模式安装；在 NAS 上执行 `systemctl list-unit-files | grep -iE 'fn|trim'` 确认服务名，必要时在 `/etc/espfn-ctl.conf` 设置 `FNCONNECT_UNIT=`
 - **MQTT 连不上 Broker**：检查 `MQTT_BROKER_URI`、用户名/密码、`mqtts://` 端口和 DNS；公共 Broker 需要设备能访问公网 8883 端口
 - **MQTT 指令没有执行**：确认发布到了 `<prefix>/cmd`，payload 中 `token` 与 `MQTT_CMD_TOKEN` 一致，并查看 `<prefix>/result` 和事件记录；设备正在执行其他动作时会拒绝新指令
+- **米家里看不到巴法云设备**：确认主题创建在巴法云 **MQTT 设备云**，协议选 MQTT、消息格式选字符串，主题名以 `006` 结尾；确认已把巴法云账号绑定到米家“其他平台设备”，并在主题设置里填了昵称
+- **巴法云连不上**：查看串口 `bemfa` 日志；检查 `BEMFA_UID` 和主题名是否正确、路由器和 DNS 能否访问 `bemfa.com:9503`；如果 9503 被拦截，可临时用 `BEMFA_USE_TLS 0` 测试 9501；`/api/status` 中 `bemfa_enabled` 为 `true`、`bemfa_connected` 为 `false` 表示已配置但尚未连接
+- **小爱指令没反应**：确认说的是主题昵称；查看事件记录是否有“收到巴法云指令”或“巴法云指令被忽略”；如果 NAS 正在执行开机/关机/FN Connect 动作，新指令会被忽略。FN Connect 主题只接收 `on`/`off`，且不回写状态
 - **WOL 不生效**：确认 NAS MAC 正确、已开启 Wake-on-LAN，并检查路由器是否阻止广播；可优先使用 NAS 所在网段的广播地址
 - **串口没有输出**：确认使用的是支持数据的 USB 线，并检查设备是否进入了下载模式；短按 RESET/EN 后重试
 - **OTA 失败**：确认上传的是 `fnos_nas_ctl.bin` 而不是整个压缩包或目录；升级期间保持供电
@@ -404,6 +458,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - [firmware/main/web_page.html](firmware/main/web_page.html)：网页界面
 - [firmware/main/web_server.c](firmware/main/web_server.c)：HTTP API 与 OTA
 - [firmware/main/mqtt_bridge.c](firmware/main/mqtt_bridge.c)：MQTT 远程指令、状态和结果发布
+- [firmware/main/bemfa_bridge.c](firmware/main/bemfa_bridge.c)：巴法云 / 米家 / 小爱桥接
 - [firmware/main/nas_ctl.c](firmware/main/nas_ctl.c)：调度、WOL、SSH 和状态机
 - [setup/hostkeys-to-c.py](setup/hostkeys-to-c.py)：主机密钥数组生成工具
 - [nas-setup-espctl.sh](nas-setup-espctl.sh)：NAS 侧受限账号安装脚本

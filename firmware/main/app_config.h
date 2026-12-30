@@ -28,7 +28,7 @@
 
 /* ---------------- device / web ---------------- */
 #define DEVICE_HOSTNAME          "fnos-nas-ctl"
-#define FW_VERSION               "0.5.0"
+#define FW_VERSION               "0.6.0"
 #define WEB_SERVER_PORT          80
 #define WEB_SCHEDULE_BODY_MAX    4096
 #define NAS_MAX_RULES            16
@@ -48,6 +48,38 @@
 #ifndef MQTT_STATUS_INTERVAL_MS
 #define MQTT_STATUS_INTERVAL_MS  30000
 #endif
+
+/* ---------------- Bemfa / Mi Home / Xiao Ai (optional) ----------------
+ * Create MQTT topics in Bemfa's MQTT device cloud (not the TCP device
+ * cloud). To sync a topic to Mi Home it must be a switch: its name has to
+ * end in "006" and use string messages, for example "nas_power006". Fill in
+ * BEMFA_UID and one or both topics in main/secrets.h to enable this bridge;
+ * with no UID/topics it stays disabled.
+ *
+ * BEMFA_TOPIC_POWER: "on" powers the NAS on (WOL); "off" requests a manual
+ *                    power-off (30 s countdown, same as web/API/MQTT).
+ * BEMFA_TOPIC_FN:    "on"/"off" starts/stops FN Connect.
+ *
+ * BEMFA_USE_TLS defaults to 1 (bemfa.com:9503, certificate verified). Set
+ * it to 0 in secrets.h only if port 9503 is unreachable; plaintext is not
+ * recommended.
+ */
+#ifndef BEMFA_UID
+#define BEMFA_UID                ""
+#endif
+#ifndef BEMFA_TOPIC_POWER
+#define BEMFA_TOPIC_POWER        ""
+#endif
+#ifndef BEMFA_TOPIC_FN
+#define BEMFA_TOPIC_FN           ""
+#endif
+#ifndef BEMFA_USE_TLS
+#define BEMFA_USE_TLS            1
+#endif
+#define BEMFA_HOST               "bemfa.com"
+#define BEMFA_MQTT_PORT_TLS      9503
+#define BEMFA_MQTT_PORT_PLAIN    9501
+#define BEMFA_POWER_ON_GRACE_MS  (3 * 60 * 1000)
 
 /* ---------------- time ---------------- */
 #define TIMEZONE_POSIX           "CST-8"

@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 
 #include "app_config.h"
+#include "bemfa_bridge.h"
 #include "event_log.h"
 #include "mqtt_bridge.h"
 #include "nas_ctl.h"
@@ -117,6 +118,7 @@ void app_main(void)
 
     bool web_started = false;
     bool mqtt_started = false;
+    bool bemfa_started = false;
     bool mdns_started = false;
     bool ota_valid_checked = false;
     int64_t next_led_ms = 0;
@@ -135,6 +137,11 @@ void app_main(void)
             if (!mqtt_started) {
                 if (mqtt_bridge_start() == ESP_OK) {
                     mqtt_started = true;
+                }
+            }
+            if (!bemfa_started) {
+                if (bemfa_bridge_start() == ESP_OK) {
+                    bemfa_started = true;
                 }
             }
             if (!mdns_started && web_started) {
@@ -159,6 +166,7 @@ void app_main(void)
         nas_ctl_tick();
         web_server_tick();
         mqtt_bridge_tick();
+        bemfa_bridge_tick();
 
         int64_t now = esp_timer_get_time() / 1000;
         if (now >= next_led_ms) {
