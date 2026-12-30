@@ -411,6 +411,8 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
   “离线”，避免米家开关在启动期间来回弹；超过 3 分钟仍离线则回写 `off`。
 - FN Connect 主题只接收开关指令，固件目前没有可靠的服务状态来源，因此不主动回写该主题状态。
 
+> 米家把巴法云作为“其他平台设备”接入：设备只显示在「我的 → 其他平台设备 → 巴法」的同步列表，不会出现在米家首页，也不支持设置家庭和房间，但可以通过小爱同学控制。在巴法云修改昵称后，需要在米家点一次“同步设备”才会更新。
+
 ## 行为说明
 
 - 状态检测：TCP 连接 NAS 的 SSH 端口，连续 2 次失败后判定离线
@@ -420,6 +422,7 @@ mosquitto_pub -h broker.example.com -p 8883 --cafile /etc/ssl/certs/ca-certifica
 - MQTT：断线自动重连；指令必须携带 `MQTT_CMD_TOKEN` 且不会执行 retained 指令；状态主题 retained 发布，指令受理结果发布到 `result`
 - 巴法云：MQTT over TLS 长连接，断线自动重连；收到 `on`/`off` 后复用动作状态机；只订阅配置的 `006` 主题，
   忽略 retained 指令；NAS 开关状态变化通过 `<topic>/up` 回写，开机宽限期为 3 分钟
+- 内存：同时启用公共 MQTT 与巴法云时有两个 TLS 客户端；libssh2 的 SSH 会话约需 80KB 连续堆内存。默认配置已降低 TLS 收发缓冲和 Wi-Fi 动态缓冲数量，修改这些选项后需验证 SSH 命令仍能执行
 - 临时调整：不改动已保存的日程；跳过下次关机只生效一次；保持开机期间跳过定时关机，到期后按日程校准；暂停期间跳过自动日程，恢复后立即校准；状态保存在 NVS
 - 手动关机（网页/API/MQTT 的 `off`）先倒计时 30 秒（`NAS_MANUAL_OFF_DELAY_MS` 可调），期间可通过网页或 `cancel_off` 取消；定时任务关机立即执行
 - 手动操作不修改时间表；下一次规则触发后会重新按时间表校准

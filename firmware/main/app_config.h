@@ -28,7 +28,7 @@
 
 /* ---------------- device / web ---------------- */
 #define DEVICE_HOSTNAME          "fnos-nas-ctl"
-#define FW_VERSION               "0.6.0"
+#define FW_VERSION               "0.6.1"
 #define WEB_SERVER_PORT          80
 #define WEB_SCHEDULE_BODY_MAX    4096
 #define NAS_MAX_RULES            16
